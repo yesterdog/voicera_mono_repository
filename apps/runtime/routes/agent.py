@@ -164,12 +164,14 @@ async def agent_websocket(websocket: WebSocket, org_id: str, agent_id: str) -> N
             or start_info.get("callSid")
             or start_info.get("callId")
             or start_info.get("call_uuid")
+            or start_info.get("call_sid")  # VoiceLink
             or "unknown"
         )
         stream_sid = (
             start_info.get("streamSid")
             or start_info.get("streamId")
             or start_info.get("room_id")  # NeuraCX
+            or start_info.get("stream_sid")  # VoiceLink
             or "unknown"
         )
         logger.info(

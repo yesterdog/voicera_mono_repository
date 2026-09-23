@@ -4,6 +4,7 @@ fixtures/
 .env.local
 .env.prod
 .venv/
+.venv-runtime/
 venv/
 *.pyc
 .DS_Store
@@ -49,3 +50,8 @@ Claude outputs/
 
 # Box-local compose overlay (see docker-compose.local.example.yaml)
 docker-compose.local.yaml
+
+# VoiceLink WS-frame captures from the temporary schema-discovery script at
+# apps/telephony/scripts/voicelink_capture.py. Remove this line + that script
+# once the real voicelink/serializers.py is written from its output.
+apps/telephony/scripts/voicelink-captures/

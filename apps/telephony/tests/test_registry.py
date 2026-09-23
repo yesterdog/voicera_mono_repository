@@ -36,7 +36,9 @@ def test_registered_providers_include_vobiz_and_plivo() -> None:
 
 
 def test_registered_providers_include_inbound_only() -> None:
-    assert registered_providers() == frozenset({"vobiz", "plivo", "neuracx", "asterisk"})
+    assert registered_providers() == frozenset(
+        {"vobiz", "plivo", "neuracx", "asterisk", "voicelink"}
+    )
 
 
 @pytest.mark.parametrize("provider", ["vobiz", "plivo"])
@@ -86,18 +88,19 @@ def test_build_config_rejects_empty_provider() -> None:
         build_config("")
 
 
-@pytest.mark.parametrize("provider", ["neuracx", "asterisk"])
+@pytest.mark.parametrize("provider", ["neuracx", "asterisk", "voicelink"])
 def test_inbound_only_providers_have_frame_serializer_but_no_rest_registration(
     provider: str,
 ) -> None:
-    """NeuraCX/Asterisk are WS-only — no config/client/answer-XML, deliberately.
+    """NeuraCX/Asterisk/VoiceLink are WS-only — no config/client/answer-XML, deliberately.
 
     Each streams straight into our WS route (NeuraCX's own dashboard/OBD API,
-    or the local asterisk_bridge process) with nothing to provision. They
-    should never silently gain a config/client/XML registration without
-    someone consciously adding a real config.py/service.py (see each
-    package's __init__.py). If this starts failing because those were
-    added, update this test alongside them.
+    the local asterisk_bridge process, or VoiceLink's own Call Routing ->
+    WebSocket Bot dashboard config) with nothing to provision. They should
+    never silently gain a config/client/XML registration without someone
+    consciously adding a real config.py/service.py (see each package's
+    __init__.py). If this starts failing because those were added, update
+    this test alongside them.
     """
     load_frame_serializers()
     assert provider in FRAME_SERIALIZER_FACTORIES

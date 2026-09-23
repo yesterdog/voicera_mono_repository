@@ -11,7 +11,9 @@ import pytest
 from apps.telephony.serializers import create_frame_serializer
 
 
-@pytest.mark.parametrize("provider", ["vobiz", "plivo", "Vobiz", "Plivo", "neuracx", "asterisk"])
+@pytest.mark.parametrize(
+    "provider", ["vobiz", "plivo", "Vobiz", "Plivo", "neuracx", "asterisk", "voicelink"]
+)
 def test_create_frame_serializer_known_providers(provider: str) -> None:
     serializer = create_frame_serializer(
         provider,
@@ -24,6 +26,7 @@ def test_create_frame_serializer_known_providers(provider: str) -> None:
         "VobizFrameSerializer",
         "PlivoFrameSerializer",
         "NeuraCXFrameSerializer",
+        "VoiceLinkFrameSerializer",
     )
 
 
@@ -194,6 +197,109 @@ def test_neuracx_serializer_deserialize_pads_odd_byte_input() -> None:
 def test_neuracx_serializer_deserialize_ignores_non_media_events(event: str) -> None:
     serializer, _ = _neuracx_serializer()
     inbound = json.dumps({"event": event, "start": {"room_id": "room-1"}})
+
+    frame = asyncio.run(serializer.deserialize(inbound))
+
+    assert frame is None
+
+
+# ---------------------------------------------------------------------------
+# VoiceLink-specific behavior. voicelink_sample_rate == pipeline sample_rate
+# (8000/8000) so serialize()/deserialize() skip resampling — audio still goes
+# through real A-law encode/decode (pipecat's pcm_to_alaw/alaw_to_pcm), so
+# these check envelope shape and round-trip size, not byte-for-byte identity
+# (A-law is lossy quantization, unlike NeuraCX's raw-PCM passthrough above).
+# ---------------------------------------------------------------------------
+
+
+def _voicelink_serializer():
+    from pipecat.frames.frames import AudioRawFrame
+
+    serializer = create_frame_serializer(
+        "voicelink",
+        stream_sid="stream-1",
+        call_sid="call-1",
+        sample_rate=8000,
+    )
+    # Same short-circuit as _neuracx_serializer(): explicit sample_rate=8000
+    # means setup() never touches the FrameProcessorSetup arg.
+    asyncio.run(serializer.setup(None))
+    return serializer, AudioRawFrame
+
+
+def test_voicelink_serializer_emits_alaw_media_envelope() -> None:
+    serializer, AudioRawFrame = _voicelink_serializer()
+    chunk = b"\x01\x00" * 200  # 400 bytes of 16-bit PCM
+
+    result = asyncio.run(
+        serializer.serialize(AudioRawFrame(audio=chunk, sample_rate=8000, num_channels=1))
+    )
+
+    assert result is not None
+    message = json.loads(result)
+    # Bare envelope, no stream_sid — matches VoiceLink's own documented
+    # outbound example (unverified against a real exchange; see
+    # providers/voicelink/serializers.py's module docstring).
+    assert set(message.keys()) == {"event", "media"}
+    assert message["event"] == "media"
+    assert set(message["media"].keys()) == {"payload"}
+    payload = base64.b64decode(message["media"]["payload"])
+    # A-law is 1 byte/sample: half the size of 16-bit PCM input.
+    assert len(payload) == len(chunk) // 2
+
+
+def test_voicelink_serializer_interruption_emits_clear() -> None:
+    from pipecat.frames.frames import InterruptionFrame
+
+    serializer, _ = _voicelink_serializer()
+
+    result = asyncio.run(serializer.serialize(InterruptionFrame()))
+
+    assert result is not None
+    assert json.loads(result) == {"event": "clear", "stream_sid": "stream-1"}
+
+
+def test_voicelink_serializer_ignores_non_audio_frames() -> None:
+    from pipecat.frames.frames import EndFrame
+
+    serializer, _ = _voicelink_serializer()
+
+    result = asyncio.run(serializer.serialize(EndFrame()))
+
+    assert result is None
+
+
+def test_voicelink_serializer_deserialize_media_roundtrip() -> None:
+    from pipecat.audio.utils import create_stream_resampler, pcm_to_alaw
+
+    serializer, _ = _voicelink_serializer()
+    raw_pcm = b"\x10\x00" * 400  # 800 bytes of well-formed 16-bit PCM
+    alaw_bytes = asyncio.run(
+        pcm_to_alaw(raw_pcm, 8000, 8000, create_stream_resampler())
+    )
+    inbound = json.dumps(
+        {
+            "event": "media",
+            "media": {
+                "track": "inbound",
+                "payload": base64.b64encode(alaw_bytes).decode("ascii"),
+            },
+        }
+    )
+
+    frame = asyncio.run(serializer.deserialize(inbound))
+
+    assert frame is not None
+    assert frame.sample_rate == 8000
+    assert frame.num_channels == 1
+    # A-law decode restores the original 16-bit PCM byte length.
+    assert len(frame.audio) == len(raw_pcm)
+
+
+@pytest.mark.parametrize("event", ["connected", "start", "stop", "mark", "transfer"])
+def test_voicelink_serializer_deserialize_ignores_non_media_events(event: str) -> None:
+    serializer, _ = _voicelink_serializer()
+    inbound = json.dumps({"event": event, "start": {"stream_sid": "stream-1"}})
 
     frame = asyncio.run(serializer.deserialize(inbound))
 

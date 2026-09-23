@@ -31,6 +31,14 @@ _DEFAULT_PREAMBLE_POLICY = PreamblePolicy()
 # "start" is the first frame) and never need an entry here.
 _PREAMBLE_POLICIES: dict[str, PreamblePolicy] = {
     "neuracx": PreamblePolicy(skip_events=frozenset({"connected"}), start_event="start"),
+    # VoiceLink does NOT send a "connected" preamble (confirmed from a real
+    # captured call, 2026-09-23: "start" was frame #1, sequence_number 0).
+    # No entry needed here — it correctly falls through to
+    # _DEFAULT_PREAMBLE_POLICY (no skips, start_event="start"). Do not add
+    # a skip_events={"connected"} entry for it; an earlier draft of this
+    # code did, by analogy with NeuraCX/the Dograh reference, and it was
+    # wrong — the route would have consumed "start" as the preamble and
+    # then hung waiting for a second one that never comes.
 }
 
 

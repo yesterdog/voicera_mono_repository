@@ -26,6 +26,9 @@ from apps.telephony import (
     parse_webhook_form,
 )
 from apps.telephony.providers.neuracx.webhooks import normalize_status_webhook
+from apps.telephony.providers.voicelink.webhooks import (
+    normalize_status_webhook as normalize_voicelink_status_webhook,
+)
 
 router = APIRouter()
 
@@ -211,6 +214,42 @@ async def neuracx_status(request: Request) -> Response:
     else:
         logger.info(
             "NeuraCX status org_id={} agent_id={} status={}",
+            org_id,
+            agent_id,
+            webhook.event or "n/a",
+        )
+    return Response(status_code=200)
+
+
+@router.post("/voicelink/status")
+async def voicelink_status(request: Request) -> Response:
+    """VoiceLink call-status pingback — always 200, log-only, never XML.
+
+    Mirrors ``/neuracx/status`` exactly: VoiceLink's own WS route registers
+    the call, so this endpoint only closes the CallLog on a terminal
+    status. ``org_id`` is injected by nginx (this box is single-tenant;
+    VoiceLink's own webhook config only knows ``agent_id``).
+    """
+    agent_id = (request.query_params.get("agent_id") or "").strip()
+    org_id = (request.query_params.get("org_id") or "").strip()
+    if not agent_id or not org_id:
+        logger.warning("VoiceLink status missing agent_id/org_id in query params")
+        return Response(status_code=200)
+
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    normalized = normalize_voicelink_status_webhook(body if isinstance(body, dict) else {})
+    webhook = parse_webhook_form(normalized)
+
+    if is_hangup_event(webhook.event):
+        # No internal call_id on this pingback (VoiceLink's status URL only
+        # carries agent_id) — resolve the CallLog by provider_call_sid.
+        await _close_call_log(org_id, agent_id, None, webhook)
+    else:
+        logger.info(
+            "VoiceLink status org_id={} agent_id={} status={}",
             org_id,
             agent_id,
             webhook.event or "n/a",

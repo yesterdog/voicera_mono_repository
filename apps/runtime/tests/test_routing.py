@@ -225,6 +225,73 @@ def test_vobiz_agent_still_rejects_non_start_first_frame(
 
 
 @patch("apps.runtime.routes.agent.run_telephony_bot", new_callable=AsyncMock)
+@patch("apps.runtime.routes.agent.backend_client.get_agent", new_callable=AsyncMock)
+def test_voicelink_agent_start_is_first_frame_no_preamble(
+    get_agent_mock: AsyncMock,
+    run_telephony_bot_mock: AsyncMock,
+    client: TestClient,
+) -> None:
+    """VoiceLink sends `start` as the literal first frame — confirmed from a
+    real captured call, sequence_number 0, no `connected` ack first (unlike
+    NeuraCX). Registering a skip_events={"connected"} preamble policy for it
+    by analogy with NeuraCX was tried and was wrong: the route would have
+    consumed `start` as the preamble and then hung waiting for a second one
+    that never arrives. voicelink deliberately has no _PREAMBLE_POLICIES
+    entry, falling through to the default (no skips, start_event="start").
+
+    Field shape is the real captured start frame's snake_case
+    ``stream_sid``/``call_sid`` inside ``start`` — neither was in
+    agent.py's fallback chains before this provider was added."""
+    agent = _telephony_agent(provider="voicelink")
+    get_agent_mock.return_value = agent
+
+    with client.websocket_connect("/agent/org-1/agent-1") as websocket:
+        websocket.send_json(
+            {
+                "event": "start",
+                "sequence_number": 0,
+                "stream_sid": "stream_e3c49c6e-b366-4e6f-9681-68c1673c5efd",
+                "start": {
+                    "stream_sid": "stream_e3c49c6e-b366-4e6f-9681-68c1673c5efd",
+                    "call_sid": "e3c49c6e-b366-4e6f-9681-68c1673c5efd",
+                    "account_sid": "3561",
+                    "from": "9821444300",
+                    "to": "919429397693",
+                    "media_format": {"encoding": "audio/alaw", "sample_rate": "8000"},
+                },
+            }
+        )
+        websocket.close()
+
+    run_telephony_bot_mock.assert_awaited_once()
+    _, kwargs = run_telephony_bot_mock.await_args
+    assert kwargs["provider"] == "voicelink"
+    assert kwargs["call_sid"] == "e3c49c6e-b366-4e6f-9681-68c1673c5efd"
+    assert kwargs["stream_sid"] == "stream_e3c49c6e-b366-4e6f-9681-68c1673c5efd"
+
+
+@patch("apps.runtime.routes.agent.run_telephony_bot", new_callable=AsyncMock)
+@patch("apps.runtime.routes.agent.backend_client.get_agent", new_callable=AsyncMock)
+def test_voicelink_agent_rejects_connected_as_first_frame(
+    get_agent_mock: AsyncMock,
+    run_telephony_bot_mock: AsyncMock,
+    client: TestClient,
+) -> None:
+    """Companion to the test above: since voicelink has no preamble policy,
+    a `connected` event (which VoiceLink never actually sends, but which
+    would be silently skipped if a NeuraCX-style policy were mistakenly
+    added back) must be rejected as the first frame, same as Vobiz."""
+    agent = _telephony_agent(provider="voicelink")
+    get_agent_mock.return_value = agent
+
+    with client.websocket_connect("/agent/org-1/agent-1") as websocket:
+        websocket.send_json({"event": "connected"})
+        websocket.close()
+
+    run_telephony_bot_mock.assert_not_awaited()
+
+
+@patch("apps.runtime.routes.agent.run_telephony_bot", new_callable=AsyncMock)
 @patch("apps.runtime.routes.agent.run_websocket_bot", new_callable=AsyncMock)
 @patch("apps.runtime.routes.agent.backend_client.create_web_call", new_callable=AsyncMock)
 @patch("apps.runtime.routes.agent.backend_client.get_call", new_callable=AsyncMock)
