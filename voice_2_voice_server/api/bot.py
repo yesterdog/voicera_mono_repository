@@ -74,6 +74,7 @@ from utils.plivo_recording import (
 )
 from utils.vobiz_recording import start_vobiz_call_recording, wait_and_download_vobiz_recording
 from utils.metrics import CallMetricsObserver
+from utils.metrics.test_event_observer import TestEventObserver
 
 
 
@@ -113,6 +114,7 @@ async def run_bot(
     vistaar_session_id: Optional[str] = None,
     sample_rate: Optional[int] = None,
     on_client_connected_hook: Optional[Callable[[], Awaitable[None]]] = None,
+    event_callback: Optional[Callable[[dict], Awaitable[None]]] = None,
 ) -> Optional[CallMetricsObserver]:
     """Run the voice bot pipeline with the given configuration.
     
@@ -350,7 +352,8 @@ async def run_bot(
                     MinWordsInterruptionStrategy(min_words=interruption_min_words)
                 ],
             ),
-            observers=[metrics_observer],
+            observers=[metrics_observer]
+            + ([TestEventObserver(event_callback)] if event_callback else []),
         )
         task_ref["task"] = task
 
@@ -399,6 +402,7 @@ async def bot(
     provider: str = "vobiz",
     transcript_callback: Optional[Callable[[str, str, Optional[str]], Awaitable[None]]] = None,
     sample_rate: Optional[int] = None,
+    event_callback: Optional[Callable[[dict], Awaitable[None]]] = None,
 ) -> str:
     """Main bot entry point - sets up transport and runs the pipeline."""
     sample_rate = sample_rate or get_sample_rate()
@@ -583,6 +587,7 @@ async def bot(
             vistaar_session_id=call_sid,
             sample_rate=sample_rate,
             on_client_connected_hook=on_client_connected_hook,
+            event_callback=event_callback,
         )
     finally:
         logger.info(f"Saving call data for {call_sid}...")

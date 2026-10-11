@@ -1,0 +1,171 @@
+"""The core promise: an interruption is *verified* only with independent evidence."""
+import pytest
+
+from testbot import audio
+from testbot.events import EventLog
+from testbot.playout import Playout
+from testbot.verifier import verify_backchannel, verify_barge_in
+
+SR = 16000
+F = lambda ms: audio.tone(ms, SR, amp=8000)
+
+
+def bot_talking(total_ms=3000, clear_at=None):
+    p = Playout(SR)
+    for i in range(total_ms // 20):
+        p.on_audio(i * 20, F(20))  # real-time stream
+    if clear_at is not None:
+        p.on_clear(clear_at)
+    return p
+
+
+def log_with(*items):
+    log = EventLog()
+    for t, name in items:
+        log.add(t, "bot", name)
+    return log
+
+
+def check(res, name):
+    return next(c for c in res.checks if c.name == name)
+
+
+def test_verified_when_all_evidence_present():
+    p = bot_talking(clear_at=1140)
+    log = log_with((1050, "clear_received"), (1100, "interruption"))
+    r = verify_barge_in(1000, p, log, next_reply_ok=True)
+    assert r.verified and r.status == "pass" and r.failure_reason is None
+    assert r.stop_latency_ms == 140
+    assert [c.name for c in r.checks] == [
+        "speaking_at_fire", "audio_stopped", "bot_signal", "content_addressed"]
+    assert all(c.passed for c in r.checks)
+
+
+def test_invalid_when_bot_not_speaking_at_fire():
+    p = bot_talking(total_ms=500)
+    r = verify_barge_in(2000, p, EventLog(), next_reply_ok=True)
+    assert not r.verified and r.status == "invalid" and r.failure_reason == "not_speaking"
+    assert r.stop_latency_ms is None
+
+
+def test_fail_when_bot_keeps_talking():
+    p = bot_talking(total_ms=5000)
+    r = verify_barge_in(1000, p, EventLog(), next_reply_ok=True, stop_window_ms=1500)
+    assert r.status == "fail" and r.failure_reason == "did_not_stop"
+    assert not check(r, "audio_stopped").passed
+
+
+def test_fail_when_audio_stops_without_bot_signal():
+    # bot happened to finish its sentence: audio ends but no clear/interruption
+    p = bot_talking(total_ms=1100)
+    r = verify_barge_in(1000, p, EventLog(), next_reply_ok=True)
+    assert r.status == "fail" and r.failure_reason == "no_bot_signal"
+    assert check(r, "audio_stopped").passed and not check(r, "bot_signal").passed
+
+
+def test_signal_before_fire_does_not_count():
+    p = bot_talking(clear_at=1100)
+    log = log_with((900, "interruption"))
+    r = verify_barge_in(1000, p, log, next_reply_ok=True)
+    assert r.failure_reason == "no_bot_signal"
+
+
+def test_signal_outside_window_does_not_count():
+    p = bot_talking(clear_at=1100)
+    log = log_with((9000, "interruption"))
+    r = verify_barge_in(1000, p, log, next_reply_ok=True, stop_window_ms=2000)
+    assert r.failure_reason == "no_bot_signal"
+
+
+def test_fail_too_slow():
+    p = bot_talking(clear_at=1900)
+    log = log_with((1900, "clear_received"))
+    r = verify_barge_in(1000, p, log, next_reply_ok=True, max_stop_ms=500)
+    assert r.status == "fail" and r.failure_reason == "too_slow" and r.stop_latency_ms == 900
+
+
+def test_boundary_latency_passes():
+    p = bot_talking(clear_at=1500)
+    log = log_with((1500, "clear_received"))
+    assert verify_barge_in(1000, p, log, next_reply_ok=True, max_stop_ms=500).verified
+
+
+def test_fail_when_reply_ignores_content():
+    p = bot_talking(clear_at=1100)
+    log = log_with((1100, "clear_received"))
+    r = verify_barge_in(1000, p, log, next_reply_ok=False)
+    assert r.status == "fail" and r.failure_reason == "ignored_content"
+
+
+def test_unchecked_content_is_not_verified_by_default():
+    p = bot_talking(clear_at=1100)
+    log = log_with((1100, "clear_received"))
+    r = verify_barge_in(1000, p, log, next_reply_ok=None)
+    assert not r.verified and r.failure_reason == "content_unchecked"
+    r2 = verify_barge_in(1000, p, log, next_reply_ok=None, require_content=False)
+    assert r2.verified
+
+
+def test_expected_block_downgrades_to_warn():
+    # greeting guard: bot is *supposed* to ignore the interruption
+    p = bot_talking(total_ms=5000)
+    r = verify_barge_in(1000, p, EventLog(), next_reply_ok=None,
+                        stop_window_ms=1500, expect_blocked=True)
+    assert r.status == "warn" and r.failure_reason == "did_not_stop" and not r.verified
+
+
+def test_expect_blocked_but_it_stopped_is_still_pass():
+    p = bot_talking(clear_at=1100)
+    log = log_with((1100, "clear_received"))
+    r = verify_barge_in(1000, p, log, next_reply_ok=True, expect_blocked=True)
+    assert r.status == "pass"
+
+
+def test_to_dict_is_json_serialisable():
+    import json
+    p = bot_talking(clear_at=1100)
+    r = verify_barge_in(1000, p, log_with((1100, "clear_received")), next_reply_ok=True)
+    d = json.loads(json.dumps(r.to_dict()))
+    assert d["status"] == "pass" and d["checks"][0]["name"] == "speaking_at_fire"
+
+
+# ---- negative control: backchannel must NOT interrupt ----
+def test_backchannel_pass_when_bot_continues():
+    p = bot_talking(total_ms=3000)
+    r = verify_backchannel(1000, p, EventLog())
+    assert r.status == "pass"
+
+
+def test_backchannel_fail_when_bot_wrongly_interrupted():
+    p = bot_talking(clear_at=1100)
+    r = verify_backchannel(1000, p, log_with((1100, "clear_received")))
+    assert r.status == "fail" and r.failure_reason == "wrongly_interrupted"
+
+
+def test_backchannel_fail_on_interruption_event_even_if_audio_continues():
+    p = bot_talking(total_ms=3000)
+    r = verify_backchannel(1000, p, log_with((1050, "interruption")))
+    assert r.failure_reason == "wrongly_interrupted"
+
+
+def test_backchannel_invalid_when_bot_silent():
+    p = bot_talking(total_ms=500)
+    r = verify_backchannel(2000, p, EventLog())
+    assert r.status == "invalid" and r.failure_reason == "not_speaking"
+
+
+def test_still_audible_at_end_of_observation_means_not_stopped():
+    # verifying too early must not read "no stop seen yet" as "stopped quickly"
+    p = bot_talking(total_ms=1600)  # only 1.6 s observed, bot still talking
+    r = verify_barge_in(1000, p, EventLog(), next_reply_ok=True,
+                        stop_window_ms=2000, observed_until_ms=1600)
+    assert r.failure_reason == "did_not_stop"
+
+
+def test_fast_follow_up_reply_is_not_merged_into_interrupted_speech():
+    # bot cut at 1100, then starts its reply only 150 ms later: stop time must be 1100
+    p = bot_talking(clear_at=1100)
+    p.on_audio(1250, F(300))
+    log = log_with((1100, "clear_received"))
+    r = verify_barge_in(1000, p, log, next_reply_ok=True, observed_until_ms=2000)
+    assert r.status == "pass" and r.stop_latency_ms == 100

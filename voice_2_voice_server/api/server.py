@@ -3,6 +3,7 @@
 import os
 import socket
 import json
+import time
 import traceback
 import asyncio
 from datetime import datetime, timezone
@@ -26,6 +27,7 @@ from utils.backend_utils import (
     fetch_integration_key,
 )
 from utils.batching import create_batch_router
+from utils.test_session import TestSessionGate, build_test_start
 
 
 load_dotenv()
@@ -516,6 +518,74 @@ async def plivo_websocket_endpoint(websocket: WebSocket, agent_id: str):
         logger.debug(traceback.format_exc())
     finally:
         logger.info(f"🔌 Plivo WebSocket closed: call_sid={call_sid}")
+
+
+@app.websocket("/test/agent/{agent_id}")
+async def test_websocket_endpoint(websocket: WebSocket, agent_id: str):
+    """Simulator/testbot endpoint: browser protocol plus `bot_event` telemetry.
+
+    Disabled unless TESTBOT_ENABLED is set; optionally requires ?token= matching
+    TESTBOT_TOKEN. Calls are recorded like browser calls and tagged call_type="test".
+    """
+    ok, code, reason = TestSessionGate().check(websocket.query_params.get("token"))
+    if not ok:
+        logger.warning(f"Rejected test websocket: {reason}")
+        await websocket.close(code=code, reason=reason)
+        return
+
+    await websocket.accept()
+    logger.info(f"Test WebSocket connected: agent={agent_id}")
+    try:
+        agent_config = await fetch_agent_config_from_backend(agent_id)
+        if not agent_config:
+            await websocket.close(code=1008, reason="Agent config not found")
+            return
+        agent_type = agent_config.get("agent_type")
+
+        data = json.loads(await websocket.receive_text())
+        if data.get("event") != "start":
+            logger.warning(f"Expected 'start' event, got: {data.get('event')}")
+            await websocket.close(code=1008, reason="Expected start event")
+            return
+        start_info = data.get("start", {})
+        call_sid = start_info.get("callSid") or start_info.get("callId", "unknown")
+        stream_sid = start_info.get("streamSid") or start_info.get("streamId", "unknown")
+
+        start_time_utc = datetime.now(timezone.utc).isoformat()
+        await create_meeting_in_backend(
+            {
+                "meeting_id": call_sid,
+                "agent_type": agent_type,
+                "org_id": agent_config.get("org_id"),
+                "start_time_utc": start_time_utc,
+                "created_at": start_time_utc,
+                "call_type": "test",
+                "inbound": False,
+            }
+        )
+
+        async def send_json(payload: dict):
+            await websocket.send_text(json.dumps(payload, ensure_ascii=False))
+
+        async def send_transcript(role: str, content: str, timestamp: Optional[str]):
+            await send_json({"event": "transcript", "role": role, "content": content,
+                             "timestamp": timestamp})
+
+        await send_json(json.loads(build_test_start(time.time() * 1000, True)))
+        await bot(
+            websocket,
+            stream_sid,
+            call_sid,
+            agent_type,
+            agent_config,
+            provider="browser",
+            transcript_callback=send_transcript,
+            sample_rate=16000,
+            event_callback=send_json,
+        )
+    except Exception as e:
+        logger.error(f"Test WebSocket error: {e}")
+        logger.debug(traceback.format_exc())
 
 
 @app.websocket("/browser/agent/{agent_id}")

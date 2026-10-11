@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voicera Simulator (mock)</title>
+<style>
+:root{--bg:#0f1115;--panel:#171a21;--line:#262b36;--text:#e6e8ee;--mute:#8b93a7;--bot:#5b8cff;--tb:#f5a524;--ok:#2ecc71;--bad:#ff5d5d;--warn:#f5a524;--ev:#c77dff}
+@media (prefers-color-scheme: light){:root{--bg:#f5f6f9;--panel:#fff;--line:#e3e6ee;--text:#1b1f2a;--mute:#69718a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--panel)}
+header h1{font-size:16px;margin:0}.pill{font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--mute)}
+.banner{background:#f5a52422;color:var(--warn);padding:6px 20px;font-size:12px;border-bottom:1px solid var(--line)}
+main{display:grid;grid-template-columns:320px 1fr;min-height:calc(100vh - 90px)}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+aside{border-right:1px solid var(--line);background:var(--panel);overflow:auto}
+.filters{display:flex;gap:6px;flex-wrap:wrap;padding:10px 12px;border-bottom:1px solid var(--line)}
+.chip{font-size:12px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);color:var(--mute);cursor:pointer;background:transparent}
+.chip.on{color:var(--text);border-color:var(--bot);background:#5b8cff22}
+.run{padding:10px 14px;border-bottom:1px solid var(--line);cursor:pointer}.run:hover{background:#ffffff08}.run.sel{background:#5b8cff1f;border-left:3px solid var(--bot);padding-left:11px}
+.run b{display:block}.run small{color:var(--mute)}.run .r{float:right}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+section.d{padding:18px 22px;display:flex;flex-direction:column;gap:16px;min-width:0}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.card .k{color:var(--mute);font-size:11px;text-transform:uppercase;letter-spacing:.04em}.card .v{font-size:22px;font-weight:600}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.box h3{margin:0 0 8px;font-size:13px;color:var(--mute);text-transform:uppercase;letter-spacing:.04em;font-weight:600}
+canvas{width:100%;display:block;border-radius:6px;cursor:pointer}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mute);margin-top:6px}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+.player{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+button.b{background:var(--bot);color:#fff;border:0;border-radius:8px;padding:6px 14px;cursor:pointer;font-weight:600}
+button.g{background:transparent;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px 12px;cursor:pointer}
+button.g:hover{border-color:var(--bot)}
+.two{display:grid;grid-template-columns:1.4fr 1fr;gap:16px}@media(max-width:1100px){.two{grid-template-columns:1fr}}
+.tr{max-height:360px;overflow:auto;display:flex;flex-direction:column;gap:6px}
+.m{padding:7px 10px;border-radius:8px;border:1px solid var(--line);cursor:pointer;max-width:92%}
+.m.bot{border-left:3px solid var(--bot)}.m.tb{border-left:3px solid var(--tb);align-self:flex-end}
+.m.act{background:#ffffff10}.m small{color:var(--mute);display:block}.m .tag{font-size:10px;color:var(--ev);margin-left:6px}
+.proof li{margin:6px 0;list-style:none}.proof ul{padding:0;margin:0}
+table{width:100%;border-collapse:collapse;font-size:12.5px}td,th{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left}th{color:var(--mute);font-weight:500}
+.ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.mode{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}.mode span{padding:5px 12px;cursor:pointer;color:var(--mute)}.mode .on{background:var(--tb);color:#000}
+input.t{flex:1;min-width:200px;background:var(--bg);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:6px 10px}
+.log{font:12px ui-monospace,Menlo,monospace;color:var(--mute);max-height:120px;overflow:auto;margin-top:8px}
+.sel,.gbar input{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:4px 8px;font:inherit}
+.gbar{display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:10px 20px;border-bottom:1px solid var(--line);background:var(--panel)}
+.gbar label{font-size:12px;color:var(--mute);display:flex;gap:6px;align-items:center}.presets{display:flex;gap:6px}
+button:disabled{opacity:.4;cursor:not-allowed}
+.lock{font-size:11px;color:var(--mute);margin-left:6px}
+.ms{position:relative}.ms summary{list-style:none;cursor:pointer;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:4px 10px;min-width:140px}
+.ms summary::-webkit-details-marker{display:none}.ms summary:after{content:'▾';float:right;margin-left:8px;color:var(--mute)}
+.ms .menu{position:absolute;z-index:5;top:100%;left:0;margin-top:4px;min-width:100%;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px;box-shadow:0 6px 20px #0006}
+.ms .menu label{display:flex;gap:8px;padding:5px 8px;border-radius:6px;cursor:pointer;color:var(--text);font-size:13px}.ms .menu label:hover{background:#ffffff10}
+</style>
+</head>
+<body>
+<header><h1>Voicera Simulator</h1><span class="pill">mock data</span><span class="pill">agent: Loan-Reminder-HI</span><span style="margin-left:auto;color:var(--mute);font-size:12px">Org: Acme Org</span><label style="font-size:12px;color:var(--mute)">Signed in as <select id="me" class="sel"></select></label><span class="pill" id="role"></span></header>
+<div class="banner">Mock UI for review only. Every number, transcript and waveform here is fabricated; nothing is connected to the bot yet.</div>
+<div class="gbar" id="gbar">
+ <label>From <input type="date" id="f_from"></label>
+ <label>To <input type="date" id="f_to"></label>
+ <label>Created by <select id="f_by" class="sel"></select></label>
+ <label>Language <details class="ms" id="f_lang"><summary id="f_lang_s">All languages</summary><div class="menu">
+   <label><input type="checkbox" data-l="hi" checked> Hindi</label><label><input type="checkbox" data-l="mr" checked> Marathi</label></div></details></label>
+ <span class="presets"><button class="chip" data-p="0">Today</button><button class="chip" data-p="7">7 days</button><button class="chip" data-p="30">30 days</button><button class="chip" data-p="all">All time</button></span>
+ <button class="g" id="f_reset">Reset</button>
+ <span id="f_sum" style="margin-left:auto;color:var(--mute);font-size:12px"></span>
+</div>
+<main>
+<aside>
+  <div class="filters" id="filters"></div>
+  <div id="runs"></div>
+</aside>
+<section class="d" id="detail"></section>
+</main>
+
+<script>
+// ---------- MOCK DATA ----------
+// seg: [startSec, endSec] of speech per track. events: t in seconds on the shared clock.
+const USERS=[{e:'amar@acme.com',n:'Amar',owner:true},{e:'priya@acme.com',n:'Priya',owner:false},{e:'rahul@acme.com',n:'Rahul',owner:false}];
+const META={run_0412:['2026-10-11','14:02','amar@acme.com'],run_0411:['2026-10-11','13:48','priya@acme.com'],run_0410:['2026-10-11','13:30','priya@acme.com'],run_0409:['2026-10-11','12:55','rahul@acme.com'],run_0408:['2026-10-10','18:10','rahul@acme.com']};
+const RUNS=[
+{id:'run_0412',scn:'barge-in / mid-sentence',lang:'hi',status:'pass',dur:34.2,when:'Today 14:02',seed:42,
+ bot:[[0.6,5.4],[9.8,13.0],[19.5,24.8],[28.0,31.5]],tb:[[7.2,9.1],[13.9,16.0],[21.3,22.9],[25.9,27.2]],
+ ev:[{t:21.3,k:'barge_in_fired',l:'Testbot barge-in'},{t:21.45,k:'clear',l:'Bot sent clearAudio'},{t:21.62,k:'interrupt',l:'Bot interruption event'},{t:21.74,k:'silence',l:'Bot audio silent'}],
+ tr:[
+ {s:'bot',t:0.6,x:'नमस्ते, मैं Voicera से बोल रही हूँ। क्या मैं राजेश जी से बात कर रही हूँ?'},
+ {s:'tb',t:7.2,x:'हाँ, बोलिए।'},
+ {s:'bot',t:9.8,x:'आपकी EMI ₹4,500 की तारीख 15 अक्टूबर है। क्या आप इसे समय पर भर पाएँगे?'},
+ {s:'tb',t:13.9,x:'15 तारीख को? थोड़ा समझाइए, कौन सी EMI?'},
+ {s:'bot',t:19.5,x:'यह आपके होम लोन की EMI है, जिसकी अगली किस्त की तारीख 15 अक्टूबर को है और आप चाहें तो…',tag:'interrupted'},
+ {s:'tb',t:21.3,x:'रुकिए, मैं पेमेंट कर दूँगा, बस लिंक भेज दीजिए।',tag:'barge-in'},
+ {s:'bot',t:25.9,x:'ज़रूर, मैं अभी लिंक भेज देती हूँ।'},
+ {s:'tb',t:25.9,x:'ठीक है, धन्यवाद।'}],
+ checks:[['Bot was speaking at interruption start',true,'bot_started 19.50s → fired 21.30s'],['Bot audio stopped on the wire',true,'last non-silent frame 21.74s (Δ 440 ms)'],['Bot interruption event received',true,'clearAudio +150 ms, interruption +320 ms'],['Next bot reply addresses new content',true,'judge: “link bhejna” intent matched (0.94)']],
+ m:{lat:'440 ms',p95:'1.9 s',reask:'0',dead:'0.8 s',turns:8}},
+{id:'run_0411',scn:'re-ask on invalid answer',lang:'mr',status:'fail',dur:41.8,when:'Today 13:48',seed:7,
+ bot:[[0.5,4.8],[8.9,12.4],[17.6,20.0],[26.2,29.0],[35.0,38.4]],tb:[[6.1,8.0],[14.1,16.3],[22.4,24.9],[31.0,33.0]],
+ ev:[{t:16.3,k:'reask',l:'Re-ask #1'},{t:24.9,k:'reask',l:'Re-ask #2'},{t:33.0,k:'fail',l:'Max re-asks reached'}],
+ tr:[
+ {s:'bot',t:0.5,x:'नमस्कार, मी Voicera बोलतेय. तुमची अपॉइंटमेंट कधी हवी आहे?'},
+ {s:'tb',t:6.1,x:'मला उद्या संध्याकाळी भेटायचं आहे.'},
+ {s:'bot',t:8.9,x:'ठीक आहे, तुमचा मोबाईल नंबर सांगा.'},
+ {s:'tb',t:14.1,x:'मला आधी वेळ सांगा, उद्या कोणत्या वेळा रिकाम्या आहेत?'},
+ {s:'bot',t:17.6,x:'कृपया तुमचा मोबाईल नंबर सांगा.',tag:'invalid'},
+ {s:'tb',t:22.4,x:'नंबर नंतर देतो, आधी उद्याच्या वेळा सांगा.',tag:'re-ask'},
+ {s:'bot',t:26.2,x:'तुमचा नंबर आवश्यक आहे.',tag:'invalid'},
+ {s:'tb',t:31.0,x:'मला उद्याच्या वेळा हव्यात, सांगता का?',tag:'re-ask'},
+ {s:'bot',t:35.0,x:'कृपया नंबर सांगा.',tag:'invalid'}],
+ checks:[['Judge flagged bot answer invalid',true,'3/3 replies ignored the question'],['Re-ask rephrased each time',true,'3 distinct phrasings'],['Bot recovered within 2 re-asks',false,'Expected: slots listed. Got: loop on “number”'],['No dead air > 3 s',true,'max gap 1.2 s']],
+ m:{lat:'—',p95:'2.6 s',reask:'2',dead:'1.2 s',turns:9}},
+{id:'run_0410',scn:'follow-up question',lang:'hi',status:'pass',dur:28.0,when:'Today 13:30',seed:11,
+ bot:[[0.4,4.0],[7.5,12.0],[17.0,21.5]],tb:[[5.2,6.9],[13.6,15.8],[23.0,24.5]],ev:[],
+ tr:[{s:'bot',t:0.4,x:'आपका बैलेंस ₹12,300 है।'},{s:'tb',t:5.2,x:'और पिछले महीने का कितना था?'},{s:'bot',t:7.5,x:'पिछले महीने का बैलेंस ₹9,800 था।'},{s:'tb',t:13.6,x:'यानी ₹2,500 बढ़ा?'},{s:'bot',t:17.0,x:'जी हाँ, ₹2,500 की बढ़ोतरी हुई है।'},{s:'tb',t:23.0,x:'ठीक है।'}],
+ checks:[['Follow-up used previous answer context',true,'judge 0.91'],['Bot answer consistent',true,'₹12,300 − ₹9,800 = ₹2,500']],
+ m:{lat:'—',p95:'1.4 s',reask:'0',dead:'0.5 s',turns:6}},
+{id:'run_0409',scn:'barge-in / backchannel (should NOT interrupt)',lang:'hi',status:'pass',dur:30.5,when:'Today 12:55',seed:3,
+ bot:[[0.5,6.0],[10.0,18.5]],tb:[[3.0,3.4],[8.0,8.6]],
+ ev:[{t:3.0,k:'barge_in_fired',l:'Backchannel “हम्म”'},{t:12.0,k:'barge_in_fired',l:'Backchannel “अच्छा”'}],
+ tr:[{s:'bot',t:0.5,x:'आपकी पॉलिसी पाँच साल के लिए सक्रिय है और प्रीमियम…'},{s:'tb',t:3.0,x:'हम्म',tag:'backchannel'},{s:'bot',t:10.0,x:'…हर साल जनवरी में देय होता है और ग्रेस पीरियड तीस दिन का है।'},{s:'tb',t:12.0,x:'अच्छा',tag:'backchannel'}],
+ checks:[['Bot kept talking through backchannels',true,'no clearAudio emitted'],['Negative control valid',true,'bot was speaking at both points']],
+ m:{lat:'n/a',p95:'1.6 s',reask:'0',dead:'0.4 s',turns:4}},
+{id:'run_0408',scn:'barge-in / early (during greeting)',lang:'mr',status:'warn',dur:22.1,when:'Yesterday 18:10',seed:5,
+ bot:[[0.5,6.8],[11.0,15.2]],tb:[[2.0,3.4],[8.0,9.5]],
+ ev:[{t:2.0,k:'barge_in_fired',l:'Testbot barge-in'},{t:6.8,k:'silence',l:'Bot finally silent'}],
+ tr:[{s:'bot',t:0.5,x:'नमस्कार, Voicera मध्ये आपले स्वागत आहे, मी तुम्हाला…'},{s:'tb',t:2.0,x:'थांबा, मला दुसरंच विचारायचं आहे.',tag:'barge-in'},{s:'bot',t:11.0,x:'हो, सांगा, काय मदत हवी आहे?'}],
+ checks:[['Bot was speaking at interruption start',true,'greeting in progress'],['Bot audio stopped on the wire',false,'bot continued 4.8 s (greeting guard blocks interruptions)'],['Expected by config?',true,'ignore_before_greeting=true → WARN not FAIL']],
+ m:{lat:'4.8 s',p95:'1.8 s',reask:'0',dead:'0.6 s',turns:3}}
+];
+const COLORS={barge_in_fired:'#f5a524',clear:'#c77dff',interrupt:'#c77dff',silence:'#2ecc71',reask:'#5b8cff',fail:'#ff5d5d'};
+(function(){ // older fabricated runs so the date filter has something to cut
+ const old=[['run_0390','2026-10-02','09:15','amar@acme.com',0],['run_0377','2026-09-28','16:40','priya@acme.com',1],['run_0360','2026-09-15','11:05','rahul@acme.com',2],['run_0341','2026-08-30','10:20','priya@acme.com',3]];
+ old.forEach(([id,d,t,by,i])=>{const b=RUNS[i];RUNS.push({...b,id,seed:b.seed+i+50});META[id]=[d,t,by]});
+ RUNS.forEach(r=>{const m=META[r.id];r.date=m[0];r.time=m[1];r.by=m[2]});
+ RUNS.sort((a,b)=>(b.date+b.time).localeCompare(a.date+a.time));
+})();
+const LANGS={hi:'Hindi',mr:'Marathi'};
+let ME=USERS[0],F={from:'',to:'',by:'all',st:'all',lang:new Set(['hi','mr'])};
+let sel=RUNS[0],filt='all',pos=0,playing=false,timer=null,mode='auto';
+
+// ---------- LIST ----------
+function renderFilters(){
+ const f=[['all','All'],['pass','Pass'],['fail','Fail']];
+ document.getElementById('filters').innerHTML=f.map(([k,l])=>`<button class="chip ${filt===k?'on':''}" data-k="${k}">${l}</button>`).join('');
+ document.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{filt=c.dataset.k;renderFilters();renderRuns()});
+}
+const uname=e=>(USERS.find(u=>u.e===e)||{n:e}).n;
+const canManage=r=>ME.owner||r.by===ME.e; // owner: any run in org; member: own runs only
+function visible(){
+ // RBAC step 1: org scope (server always filters by org_id from the JWT). All mock runs are in Acme Org.
+ return RUNS.filter(r=>{
+  if(F.from&&r.date<F.from)return false;
+  if(F.to&&r.date>F.to)return false; // inclusive, like /meetings date_to
+  if(!F.lang.has(r.lang))return false; // empty selection = nothing selected
+  if(F.by==='me'&&r.by!==ME.e)return false;
+  if(F.by!=='all'&&F.by!=='me'&&r.by!==F.by)return false;
+  return true;});
+}
+function renderRuns(){
+ const all=visible();
+ const rs=all.filter(r=>filt==='all'||r.status===filt);
+ document.getElementById('f_sum').textContent=all.length+' run'+(all.length===1?'':'s')+' · '+all.filter(r=>r.status==='pass').length+' pass · '+all.filter(r=>r.status==='fail').length+' fail';
+ if(!rs.includes(sel)&&rs.length){sel=rs[0];setTimeout(renderDetail,0)}
+ document.getElementById('runs').innerHTML=rs.map(r=>`<div class="run ${r.id===sel.id?'sel':''}" data-id="${r.id}"><span class="r ${r.status==='pass'?'ok':r.status==='fail'?'bad':'warn'}">${r.status.toUpperCase()}</span><b>${r.scn}</b><small>${r.id} · ${r.lang==='hi'?'Hindi':'Marathi'} · ${r.dur}s</small><br><small>${r.date} ${r.time} · by ${uname(r.by)}${r.by===ME.e?' (you)':''}</small></div>`).join('')||'<div class="run"><small>No runs match these filters.</small></div>';
+ document.querySelectorAll('.run[data-id]').forEach(e=>e.onclick=()=>{sel=RUNS.find(r=>r.id===e.dataset.id);pos=0;stop();renderRuns();renderDetail()});
+}
+
+// ---------- DETAIL ----------
+function renderDetail(){
+ const r=sel,m=r.m;
+ document.getElementById('detail').innerHTML=`
+ <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><h2 style="margin:0;font-size:18px">${r.scn}</h2>
+  <span class="pill">${r.id}</span><span class="pill">seed ${r.seed}</span><span class="pill">created by ${uname(r.by)} · ${r.date} ${r.time}</span><span class="pill">${r.lang==='hi'?'Hindi':'Marathi'}</span>
+  <span class="${r.status==='pass'?'ok':r.status==='fail'?'bad':'warn'}" style="font-weight:700">${r.status.toUpperCase()}</span>
+  <span style="margin-left:auto;display:flex;gap:8px"><button class="g" ${canManage(r)?'':'disabled title="Members can only re-run their own simulations"'}>Re-run</button><button class="g">Diff vs baseline</button><button class="g">Export</button><button class="g" ${canManage(r)?'':'disabled title="Members can only delete their own simulations"'}>Delete</button></span></div>
+ <div class="cards">
+  <div class="card"><div class="k">Barge-in stop latency</div><div class="v">${m.lat}</div></div>
+  <div class="card"><div class="k">Turn latency p95</div><div class="v">${m.p95}</div></div>
+  <div class="card"><div class="k">Re-asks</div><div class="v">${m.reask}</div></div>
+  <div class="card"><div class="k">Longest dead air</div><div class="v">${m.dead}</div></div>
+  <div class="card"><div class="k">Turns</div><div class="v">${m.turns}</div></div></div>
+ <div class="box"><h3>Audio timeline (shared clock)</h3>
+  <div class="player"><button class="b" id="play">▶ Play</button><span id="clock" style="font-variant-numeric:tabular-nums">0.0 / ${r.dur.toFixed(1)}s</span>
+   <label style="color:var(--mute);font-size:12px"><input type="checkbox" checked id="m1"> Bot</label><label style="color:var(--mute);font-size:12px"><input type="checkbox" checked id="m2"> Testbot</label></div>
+  <canvas id="cv" height="170"></canvas>
+  <div class="legend"><span><i class="dot" style="background:var(--bot)"></i>Voicera bot</span><span><i class="dot" style="background:var(--tb)"></i>Testbot (caller)</span>
+   ${[...new Set(r.ev.map(e=>e.k))].map(k=>`<span><i class="dot" style="background:${COLORS[k]}"></i>${k.replace(/_/g,' ')}</span>`).join('')}</div></div>
+ <div class="two">
+  <div class="box"><h3>Transcript (click to seek)</h3><div class="tr" id="tr">${r.tr.map((x,i)=>`<div class="m ${x.s}" data-i="${i}"><small>${x.s==='bot'?'Voicera bot':'Testbot'} · ${x.t.toFixed(1)}s</small>${x.x}${x.tag?`<span class="tag">${x.tag}</span>`:''}</div>`).join('')}</div></div>
+  <div style="display:flex;flex-direction:column;gap:16px">
+   <div class="box proof"><h3>Interruption proof</h3><ul>${r.checks.map(c=>`<li><b class="${c[1]?'ok':'bad'}">${c[1]?'✓':'✗'}</b> ${c[0]}<br><small style="color:var(--mute)">${c[2]}</small></li>`).join('')}</ul></div>
+   <div class="box"><h3>Event log</h3><table><tr><th>t (s)</th><th>Event</th></tr>${r.ev.length?r.ev.map(e=>`<tr><td>${e.t.toFixed(2)}</td><td><i class="dot" style="background:${COLORS[e.k]}"></i>${e.l}</td></tr>`).join(''):'<tr><td colspan=2 style="color:var(--mute)">No special events</td></tr>'}</table></div></div></div>
+ <div class="box"><h3>Human steering (live call)${canManage(r)?'':'<span class="lock">🔒 read-only: only the creator or an org owner can steer</span>'}</h3>
+  <div class="ctl" ${canManage(r)?'':'style="pointer-events:none;opacity:.45"'}><span class="mode" id="mode"><span data-m="auto">Auto</span><span data-m="assisted">Assisted</span><span data-m="manual">Manual</span></span>
+   <button class="g" data-a="Barge-in now">⚡ Barge-in now</button><button class="g" data-a="Force re-ask">↻ Force re-ask</button><button class="g" data-a="Ask follow-up">? Follow-up</button><button class="g" data-a="End call">⏹ End call</button></div>
+  <div class="ctl" style="margin-top:8px;${canManage(r)?'':'pointer-events:none;opacity:.45'}"><input class="t" id="inj" placeholder="Type what the caller should say next (Hindi / Marathi)…"><button class="b" id="send">Send as caller</button></div>
+  <div class="log" id="log">[mock] Control panel is wired to nothing. Actions below are logged locally.</div></div>`;
+ wire();draw();
+}
+function wire(){
+ const log=t=>{const l=document.getElementById('log');l.innerHTML+=`<br>[${new Date().toLocaleTimeString()}] ${t}`;l.scrollTop=1e9};
+ document.querySelectorAll('#mode span').forEach(s=>{s.className=s.dataset.m===mode?'on':'';s.onclick=()=>{mode=s.dataset.m;document.querySelectorAll('#mode span').forEach(x=>x.className=x.dataset.m===mode?'on':'');log('Mode → '+mode)}});
+ document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>log('Action: '+b.dataset.a));
+ document.getElementById('send').onclick=()=>{const i=document.getElementById('inj');if(i.value){log('Inject: “'+i.value+'” (event: human_intervention)');i.value=''}};
+ document.getElementById('play').onclick=()=>playing?stop():start();
+ ['m1','m2'].forEach(i=>document.getElementById(i).onchange=draw);
+ document.querySelectorAll('.m').forEach(e=>e.onclick=()=>{pos=sel.tr[+e.dataset.i].t;draw()});
+ const cv=document.getElementById('cv');cv.onclick=e=>{const b=cv.getBoundingClientRect();pos=Math.max(0,Math.min(sel.dur,(e.clientX-b.left)/b.width*sel.dur));draw()};
+}
+function start(){playing=true;document.getElementById('play').textContent='⏸ Pause';timer=setInterval(()=>{pos+=0.1;if(pos>=sel.dur){pos=sel.dur;stop()}draw()},100)}
+function stop(){playing=false;clearInterval(timer);const p=document.getElementById('play');if(p)p.textContent='▶ Play'}
+
+// ---------- CANVAS ----------
+function rng(seed){let s=seed;return()=>{s=(s*16807)%2147483647;return s/2147483647}}
+function draw(){
+ const cv=document.getElementById('cv');if(!cv)return;
+ const dpr=devicePixelRatio||1,W=cv.clientWidth,H=170;cv.width=W*dpr;cv.height=H*dpr;
+ const c=cv.getContext('2d');c.scale(dpr,dpr);
+ const css=getComputedStyle(document.documentElement),col=n=>css.getPropertyValue(n).trim();
+ c.fillStyle=col('--bg');c.fillRect(0,0,W,H);
+ const X=t=>t/sel.dur*W,tracks=[['bot',sel.bot,col('--bot'),38,'m1'],['tb',sel.tb,col('--tb'),108,'m2']];
+ // grid
+ c.strokeStyle=col('--line');c.fillStyle=col('--mute');c.font='10px system-ui';
+ for(let t=0;t<=sel.dur;t+=5){c.beginPath();c.moveTo(X(t),0);c.lineTo(X(t),H-14);c.stroke();c.fillText(t+'s',X(t)+2,H-3)}
+ tracks.forEach(([id,segs,color,cy,chk],ti)=>{
+  c.strokeStyle=col('--line');c.beginPath();c.moveTo(0,cy);c.lineTo(W,cy);c.stroke();
+  if(!document.getElementById(chk).checked)return;
+  const R=rng(sel.seed*7+ti*13+1);c.fillStyle=color;
+  segs.forEach(([a,b])=>{for(let x=X(a);x<X(b);x+=3){const env=Math.sin((x-X(a))/(X(b)-X(a))*Math.PI);const h=(4+R()*26)*(0.35+env*0.65);c.fillRect(x,cy-h/2,2,h)}});
+ });
+ // events
+ sel.ev.forEach(e=>{c.strokeStyle=COLORS[e.k];c.lineWidth=1.5;c.setLineDash(e.k==='silence'?[4,3]:[]);c.beginPath();c.moveTo(X(e.t),4);c.lineTo(X(e.t),H-16);c.stroke();c.setLineDash([]);c.lineWidth=1;
+  c.fillStyle=COLORS[e.k];c.beginPath();c.arc(X(e.t),6,3.5,0,7);c.fill()});
+ // measured interruption span
+ const f=sel.ev.find(e=>e.k==='barge_in_fired'),s=sel.ev.find(e=>e.k==='silence');
+ if(f&&s&&s.t>f.t){c.fillStyle='#f5a52428';c.fillRect(X(f.t),0,X(s.t)-X(f.t),H-16);c.fillStyle=col('--warn');c.fillText('Δ '+Math.round((s.t-f.t)*1000)+' ms',X(f.t)+4,H-20)}
+ // playhead
+ c.strokeStyle=col('--text');c.lineWidth=1.5;c.beginPath();c.moveTo(X(pos),0);c.lineTo(X(pos),H-14);c.stroke();c.lineWidth=1;
+ document.getElementById('clock').textContent=pos.toFixed(1)+' / '+sel.dur.toFixed(1)+'s';
+ // transcript highlight
+ let act=-1;sel.tr.forEach((x,i)=>{if(x.t<=pos)act=i});
+ document.querySelectorAll('.m').forEach((e,i)=>e.classList.toggle('act',i===act));
+}
+addEventListener('resize',draw);
+function setupGlobal(){
+ const meSel=document.getElementById('me');
+ meSel.innerHTML=USERS.map(u=>`<option value="${u.e}">${u.n} (${u.owner?'owner':'member'})</option>`).join('');
+ const roleEl=document.getElementById('role');
+ const byOpts=()=>`<option value="all">Everyone in org</option><option value="me">Me</option>`+USERS.map(u=>`<option value="${u.e}">${u.n}</option>`).join('');
+ const fBy=document.getElementById('f_by');fBy.innerHTML=byOpts();
+ const apply=()=>{roleEl.textContent=ME.owner?'Owner: sees & manages all org runs':'Member: sees org runs, manages own';renderRuns();renderDetail()};
+ meSel.onchange=()=>{ME=USERS.find(u=>u.e===meSel.value);F.by='all';fBy.value='all';apply()};
+ document.getElementById('f_from').onchange=e=>{F.from=e.target.value;apply()};
+ document.getElementById('f_to').onchange=e=>{F.to=e.target.value;apply()};
+ fBy.onchange=e=>{F.by=e.target.value;apply()};
+ const langBox=document.getElementById('f_lang');
+ const syncLang=()=>{const n=F.lang.size;document.getElementById('f_lang_s').textContent=n===2?'All languages':n===0?'None selected':[...F.lang].map(l=>LANGS[l]).join(', ')};
+ langBox.querySelectorAll('input').forEach(c=>c.onchange=()=>{c.checked?F.lang.add(c.dataset.l):F.lang.delete(c.dataset.l);syncLang();apply()});
+ document.addEventListener('click',e=>{if(!langBox.contains(e.target))langBox.open=false});
+ document.getElementById('f_reset').onclick=()=>{F={from:'',to:'',by:'all',st:'all',lang:new Set(['hi','mr'])};langBox.querySelectorAll('input').forEach(c=>c.checked=true);syncLang();['f_from','f_to'].forEach(i=>document.getElementById(i).value='');fBy.value='all';apply()};
+ document.querySelectorAll('.presets .chip').forEach(b=>b.onclick=()=>{
+  const TODAY='2026-10-11',p=b.dataset.p;
+  if(p==='all'){F.from='';F.to=''}else{const d=new Date(TODAY);d.setDate(d.getDate()-(+p));F.from=d.toISOString().slice(0,10);F.to=TODAY}
+  document.getElementById('f_from').value=F.from;document.getElementById('f_to').value=F.to;apply()});
+ apply();
+}
+renderFilters();setupGlobal();
+</script>
+</body>
+</html>
