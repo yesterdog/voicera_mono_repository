@@ -199,6 +199,9 @@ services:
       MINIO_SECURE: "false"
       REDIS_URL: "redis://:${REDIS_PASSWORD:-redissecret}@redis:6379"
       VOICE_SERVER_BASE_URL: "${VOICE_SERVER_BASE_URL:-http://localhost:7860}"
+      # Simulator jobs connect to the runtime over the compose network.
+      SIMULATOR_RUNTIME_URL: "${SIMULATOR_RUNTIME_URL:-http://runtime:7860}"
+      SIMULATOR_TOKEN: "${SIMULATOR_TOKEN:-}"
     logging:
       driver: "json-file"
       options:

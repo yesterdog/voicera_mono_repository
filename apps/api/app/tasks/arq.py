@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from urllib.parse import urlparse
 
-from arq import create_pool
+from arq import create_pool, func
 from arq.connections import ArqRedis, RedisSettings
 
 from app.config import settings
 from app.tasks.campaign_tasks import process_campaign_batch, sync_campaign_source
 from app.tasks.function_names import FunctionNames
+from app.tasks.simulator_tasks import run_simulation
 
 parsed_url = urlparse(settings.REDIS_URL)
 use_ssl = parsed_url.scheme == "rediss"
@@ -25,7 +26,12 @@ REDIS_SETTINGS = RedisSettings(
 
 
 class WorkerSettings:
-    functions = [sync_campaign_source, process_campaign_batch]
+    functions = [
+        sync_campaign_source,
+        process_campaign_batch,
+        # A run waits for the greeting, speaks, and waits for the reply: allow for slow providers.
+        func(run_simulation, name=FunctionNames.RUN_SIMULATION.value, timeout=240),
+    ]
     redis_settings = REDIS_SETTINGS
     max_jobs = 10
 

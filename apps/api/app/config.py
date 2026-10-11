@@ -81,6 +81,15 @@ class Settings(BaseSettings):
         ),
     )
 
+    SIMULATOR_RUNTIME_URL: str = Field(
+        default="http://runtime:7860",
+        description="Base URL of the voice runtime the simulator connects to (in-network address)",
+    )
+    SIMULATOR_TOKEN: str = Field(
+        default="",
+        description="Shared secret for the runtime's /simulator route (matches the runtime's SIMULATOR_TOKEN)",
+    )
+
     REDIS_URL: str = Field(
         default="redis://localhost:6379",
         description="Redis URL for ARQ job queue and campaign pub/sub",
