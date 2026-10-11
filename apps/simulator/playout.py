@@ -18,6 +18,10 @@ DEFAULT_MERGE_GAP_MS = 100
 # block of a bot that is still talking. Two packets of slack: that is arrival jitter,
 # not silence.
 JITTER_TOLERANCE_MS = 40
+# Natural speech pauses between words and phrases are 150-500 ms. Judging whether the bot
+# is *mid-utterance* (speaking when interrupted) must bridge them; judging where audio
+# *stopped* must not, or a reply after a cut would be merged into the cut speech.
+UTTERANCE_GAP_MS = 600
 
 
 class _Seg:
@@ -78,6 +82,15 @@ class Playout:
 
     def is_audible_at(self, t_ms: float) -> bool:
         return any(a <= t_ms < b for a, b in self._audible_blocks())
+
+    def audible_between(self, start_ms: float, end_ms: float) -> bool:
+        """Is any audible audio playing within ``[start_ms, end_ms)``?"""
+        return any(a < end_ms and b > start_ms for a, b in self._audible_blocks())
+
+    def last_audible_end_ms_before(self, t_ms: float) -> Optional[float]:
+        """End of the latest audible audio that began before ``t_ms`` (capped at ``t_ms``)."""
+        ends = [min(b, t_ms) for a, b in self._audible_blocks() if a < t_ms]
+        return max(ends) if ends else None
 
     def last_audible_end_ms(self) -> Optional[float]:
         blocks = self._audible_blocks()

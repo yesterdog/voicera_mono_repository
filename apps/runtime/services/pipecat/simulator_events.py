@@ -59,10 +59,17 @@ class SimulatorEventObserver(BaseObserver):
         self._t0 = time.monotonic()
         self._seen: OrderedDict[int, None] = OrderedDict()
 
-    def _first_sight(self, frame_id: int) -> bool:
-        if frame_id in self._seen:
+    def _first_sight(self, frame: Any) -> bool:
+        """True the first time this logical frame is seen.
+
+        Besides being seen once per processor hop, Pipecat *broadcasts* some frames
+        (bot started/stopped speaking, interruptions) as two sibling instances with
+        different ids; ``broadcast_sibling_id`` links them so they count once.
+        """
+        sibling = getattr(frame, "broadcast_sibling_id", None)
+        if frame.id in self._seen or (sibling is not None and sibling in self._seen):
             return False
-        self._seen[frame_id] = None
+        self._seen[frame.id] = None
         if len(self._seen) > _SEEN_LIMIT:
             self._seen.popitem(last=False)
         return True
@@ -84,12 +91,12 @@ class SimulatorEventObserver(BaseObserver):
         if isinstance(frame, TranscriptionFrame) and not isinstance(
             frame, InterimTranscriptionFrame
         ):
-            if self._first_sight(frame.id):
+            if self._first_sight(frame):
                 await self._emit("user_transcript", text=getattr(frame, "text", ""))
             return
         for frame_type, name in _EVENT_NAMES:
             if isinstance(frame, frame_type):
-                if self._first_sight(frame.id):
+                if self._first_sight(frame):
                     await self._emit(name)
                 return
 

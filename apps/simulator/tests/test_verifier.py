@@ -31,11 +31,12 @@ def check(res, name):
 
 
 def test_verified_when_all_evidence_present():
-    p = bot_talking(clear_at=1140)
-    log = log_with((1050, "clear_received"), (1100, "interruption"))
+    # the session flushes its playout at the instant it logs clearAudio, so they agree
+    p = bot_talking(clear_at=1050)
+    log = log_with((1050, "clear_received"), (1060, "interruption"))
     r = verify_barge_in(1000, p, log, next_reply_ok=True)
     assert r.verified and r.status == "pass" and r.failure_reason is None
-    assert r.stop_latency_ms == 140
+    assert r.stop_latency_ms == 50
     assert [c.name for c in r.checks] == [
         "speaking_at_fire", "audio_stopped", "bot_signal", "content_addressed"]
     assert all(c.passed for c in r.checks)
@@ -189,3 +190,91 @@ def test_stop_latency_is_never_negative():
     log = log_with((1100, "clear_received"))
     r = verify_barge_in(1120, p, log, next_reply_ok=True)   # bot already cut 20 ms earlier
     assert r.stop_latency_ms == 0
+
+
+# ---- real speech: pauses inside an utterance, replies shortly after a cut ----
+def speech(*segments):
+    """Playout from (start_ms, end_ms) speech segments, 20 ms frames."""
+    p = Playout(SR)
+    for a, b in segments:
+        for t in range(a, b, 20):
+            p.on_audio(t, F(20))
+    return p
+
+
+def test_fire_during_a_phrase_pause_still_counts_as_speaking():
+    p = speech((0, 1000), (1300, 1400))     # 300 ms pause, speech resumes, then cut at 1400
+    p.on_clear(1400)
+    log = log_with((1400, "clear_received"))
+    r = verify_barge_in(1150, p, log, next_reply_ok=True, observed_until_ms=3000)
+    assert r.status == "pass", r.to_dict()
+    assert r.stop_latency_ms == 250
+
+
+def test_bot_that_resumes_after_a_pause_is_not_read_as_stopped():
+    p = speech((0, 1000), (1300, 2500))     # kept talking after the pause; never reacted
+    r = verify_barge_in(900, p, EventLog(), next_reply_ok=True,
+                        stop_window_ms=3000, observed_until_ms=2500)
+    assert r.failure_reason == "did_not_stop"
+
+
+def test_reply_half_a_second_after_the_cut_is_not_merged_into_the_cut_speech():
+    p = speech((0, 1100), (1600, 2000))     # cut at 1100, reply starts 500 ms later
+    log = log_with((1100, "clear_received"))
+    r = verify_barge_in(1000, p, log, next_reply_ok=True, observed_until_ms=2500)
+    assert r.status == "pass", r.to_dict()
+    assert r.stop_latency_ms == 100
+
+
+def test_interruption_event_but_audio_keeps_playing_is_a_failure():
+    p = speech((0, 3000))                   # bot says it interrupted, yet audio never stops
+    log = log_with((1050, "interruption"))
+    r = verify_barge_in(1000, p, log, next_reply_ok=True, observed_until_ms=3000)
+    assert r.status == "fail" and r.failure_reason == "did_not_stop"
+
+
+def test_earliest_signal_wins():
+    p = speech((0, 1200))
+    p.on_clear(1200)
+    log = log_with((1200, "clear_received"), (1100, "interruption"))
+    r = verify_barge_in(1000, p, log, next_reply_ok=True, observed_until_ms=2500)
+    assert r.checks[2].detail.startswith("interruption")
+
+
+def test_backchannel_tolerates_phrase_pauses():
+    p = speech((0, 1000), (1300, 3000))
+    assert verify_backchannel(1150, p, EventLog()).status == "pass"
+
+
+# ---- observed on the real pipeline: the `interruption` event precedes the wire's clearAudio ----
+def test_interruption_event_slightly_before_clearaudio_is_one_interruption():
+    p = speech((0, 1500))
+    p.on_clear(1132)                                   # what the caller's line actually does
+    log = log_with((1000, "interruption"), (1132, "clear_received"))
+    r = verify_barge_in(800, p, log, next_reply_ok=True, observed_until_ms=3000)
+    assert r.status == "pass", r.to_dict()
+    assert r.stop_latency_ms == 332                     # caller hears silence at the clearAudio
+    assert r.signal_latency_ms == 200                   # the bot reacted at the interruption event
+
+
+def test_clear_arriving_long_after_the_interruption_event_is_not_trusted():
+    p = speech((0, 3000))
+    p.on_clear(1700)
+    log = log_with((1000, "interruption"), (1700, "clear_received"))   # 700 ms lag
+    r = verify_barge_in(800, p, log, next_reply_ok=True, observed_until_ms=3000)
+    assert r.failure_reason == "did_not_stop"           # audio played on well after the event
+
+
+def test_signal_latency_is_reported_for_a_plain_clear():
+    p = speech((0, 1100))
+    p.on_clear(1100)
+    r = verify_barge_in(1000, p, log_with((1100, "clear_received")), next_reply_ok=True,
+                        observed_until_ms=2500)
+    assert r.signal_latency_ms == 100 and r.stop_latency_ms == 100
+    assert r.to_dict()["signal_latency_ms"] == 100
+
+
+def test_no_signal_means_no_signal_latency():
+    r = verify_barge_in(1000, speech((0, 5000)), EventLog(), next_reply_ok=True,
+                        stop_window_ms=1500, observed_until_ms=5000)
+    assert r.signal_latency_ms is None

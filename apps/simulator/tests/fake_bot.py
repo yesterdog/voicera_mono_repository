@@ -16,7 +16,8 @@ from apps.simulator import audio, codec
 class FakeBot:
     def __init__(self, speak_ms=3000, interruptible=True, min_interrupt_ms=0,
                  send_clear=True, send_events=True, reply_ms=300,
-                 wire="mulaw", sample_rate=None, handshake=True, announce=None):
+                 wire="mulaw", sample_rate=None, handshake=True, announce=None,
+                 pause_ms=0, phrase_ms=0, close_after_handshake=None):
         self.speak_ms, self.interruptible = speak_ms, interruptible
         self.min_interrupt_ms, self.send_clear = min_interrupt_ms, send_clear
         self.send_events, self.reply_ms = send_events, reply_ms
@@ -24,7 +25,10 @@ class FakeBot:
         self.sr = sample_rate or (16000 if wire == "l16" else 8000)
         self.handshake = handshake
         self.announce = announce  # override the announced wire format (mismatch tests)
-        self.received_ms = 0.0
+        self.pause_ms, self.phrase_ms = pause_ms, phrase_ms  # natural phrase pauses inside one utterance
+        self.close_after_handshake = close_after_handshake  # (code, reason)
+        self.received_ms = 0.0        # non-silent caller audio only
+        self.received_total_ms = 0.0  # everything, including keepalive silence
         self.got_start = None
         self.headers = None
         self.url = None
@@ -55,11 +59,17 @@ class FakeBot:
         return codec.mulaw_decode(raw) if media.get("contentType") == "audio/x-mulaw" else raw
 
     async def _send_frames(self, ws, ms):
+        sent_in_phrase = 0
         for _ in range(ms // 20):
             if self._stop:
                 return
+            if self.pause_ms and self.phrase_ms and sent_in_phrase >= self.phrase_ms:
+                await asyncio.sleep(self.pause_ms / 1000)   # silence between phrases
+                sent_in_phrase = 0
+                continue
             await ws.send(self._audio_msg(audio.tone(20, self.sr, amp=8000)))
             await asyncio.sleep(0.02)
+            sent_in_phrase += 20
 
     async def _ev(self, ws, name):
         if self.send_events:
@@ -78,6 +88,10 @@ class FakeBot:
                      "provider": "vobiz", "codec": self.wire, "sample_rate": self.sr}
             hello.update(self.announce or {})
             await ws.send(json.dumps(hello))
+        if self.close_after_handshake:
+            code, reason = self.close_after_handshake
+            await ws.close(code=code, reason=reason)
+            return
         speaker = asyncio.create_task(self._speak(ws))
         loud = 0.0
         try:
@@ -89,10 +103,12 @@ class FakeBot:
                     continue
                 pcm = self._decode_uplink(m["media"])
                 ms = audio.pcm_ms(pcm, self.sr)
-                self.received_ms += ms
+                self.received_total_ms += ms
+                if not audio.is_silent(pcm):
+                    self.received_ms += ms
                 loud = loud + ms if not audio.is_silent(pcm) else 0.0
                 if (self.interruptible and not self._interrupted and not speaker.done()
-                        and loud >= self.min_interrupt_ms):
+                        and loud > 0 and loud >= self.min_interrupt_ms):  # silence never interrupts
                     self._interrupted = True
                     self._stop = True
                     if self.send_clear:
@@ -111,7 +127,8 @@ class FakeBot:
             await self._ev(ws, "bot_stopped_speaking")
 
     async def _reply(self, ws):
-        await asyncio.sleep(0.4)  # LLM+TTS latency; must exceed the verifier merge gap
+        await asyncio.sleep(0.8)  # STT+LLM+TTS latency; realistic replies start later than
+                                   # UTTERANCE_GAP_MS, which the no-signal verdict relies on
         self._stop = False
         await ws.send(json.dumps({"event": "transcript", "role": "assistant",
                                   "content": "ज़रूर, मैं लिंक भेजती हूँ।", "timestamp": "t",

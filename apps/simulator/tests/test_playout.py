@@ -119,3 +119,33 @@ def test_arrival_jitter_does_not_read_as_silence():
     assert p.current_run_ms(230) == 230
     assert p.run_end_ms(260) is None     # beyond two packets: really silent
     assert p.current_run_ms(260) == 0
+
+
+# ---- natural speech has pauses; the caller must not mistake them for silence ----
+def test_audible_between():
+    p = Playout(SR)
+    p.on_audio(0, F(200))
+    p.on_audio(500, F(100))
+    assert p.audible_between(100, 150)
+    assert p.audible_between(190, 260)        # overlaps the end of the first block
+    assert not p.audible_between(210, 490)
+    assert p.audible_between(450, 520)
+
+
+def test_last_audible_end_before():
+    p = Playout(SR)
+    p.on_audio(0, F(200))
+    p.on_audio(500, F(100))
+    assert p.last_audible_end_ms_before(400) == 200
+    assert p.last_audible_end_ms_before(550) == 550   # block in progress counts up to t
+    assert p.last_audible_end_ms_before(0) is None
+
+
+def test_utterance_gap_bridges_natural_pauses_but_default_does_not():
+    from apps.simulator.playout import UTTERANCE_GAP_MS
+    p = Playout(SR)
+    p.on_audio(0, F(500))
+    p.on_audio(900, F(500))      # 400 ms phrase pause, then more speech
+    assert p.run_end_ms(300) == 500                          # packet-level run ends at the pause
+    assert p.run_end_ms(300, merge_gap_ms=UTTERANCE_GAP_MS) == 1400   # one utterance
+    assert p.current_run_ms(1200, merge_gap_ms=UTTERANCE_GAP_MS) == 1200

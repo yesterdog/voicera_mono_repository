@@ -147,7 +147,7 @@ def test_send_audio_is_paced_and_arrives_intact(tmp_path, wire):
                 await s.send_audio(audio.tone(400, s.sr, amp=9000), label="x")
                 return s.now_ms() - t0, bot.received_ms
     elapsed, received = run(go())
-    assert 330 <= elapsed <= 900 and received == pytest.approx(400, abs=20)
+    assert 330 <= elapsed <= 900 and received == pytest.approx(400, abs=20)   # loud audio only
 
 
 def test_send_audio_rejects_odd_length_pcm(tmp_path):
@@ -209,3 +209,86 @@ def test_simulator_url_helper():
     assert simulator_url("ws://h:1", "o", "a") == "ws://h:1/simulator/agent/o/a"
     with pytest.raises(ValueError):
         simulator_url("ftp://h", "o", "a")
+
+
+# ---------------- real speech has pauses; real servers can hang up ----------------
+def test_bot_speech_ms_spans_natural_pauses(tmp_path):
+    """Timing a barge-in off the bot's own speaking events, not off 'continuous audio':
+    a bot pausing 400 ms between phrases is still mid-utterance."""
+    async def go():
+        async with FakeBot(speak_ms=3500, pause_ms=400, phrase_ms=700) as bot:
+            async with Session(bot.url, "c", "s", record_dir=tmp_path) as s:
+                await s.wait_for(lambda: s.bot_speech_ms() >= 2200, timeout=6)
+                return s.bot_speech_ms(), len(s.playout.speech_intervals())
+    ms, runs = run(go())
+    assert ms >= 2200 and runs >= 2          # several audio runs, one utterance
+
+
+def test_server_hangup_fails_fast_instead_of_timing_out(tmp_path):
+    async def go():
+        async with FakeBot(speak_ms=100, close_after_handshake=(1011, "Pipeline error")) as bot:
+            async with Session(bot.url, "c", "s", record_dir=tmp_path) as s:
+                t0 = s.now_ms()
+                try:
+                    await s.wait_for(lambda: False, timeout=10)
+                finally:
+                    waited = s.now_ms() - t0
+                return waited
+    with pytest.raises(ConnectionError, match="1011"):
+        run(go())
+
+
+def test_wait_for_still_returns_if_the_condition_was_already_true(tmp_path):
+    async def go():
+        async with FakeBot(speak_ms=100, close_after_handshake=(1000, "bye")) as bot:
+            async with Session(bot.url, "c", "s", record_dir=tmp_path) as s:
+                await asyncio.sleep(0.2)
+                return await s.wait_for(lambda: "done", timeout=1)
+    assert run(go()) == "done"
+
+
+# ---------------- a phone line streams audio continuously, silence included ----------------
+@pytest.mark.parametrize("wire", WIRES)
+def test_keepalive_streams_silence_when_the_caller_is_quiet(tmp_path, wire):
+    """The agent's VAD needs trailing silence to decide the caller finished talking."""
+    async def go():
+        async with FakeBot(speak_ms=100, wire=wire, interruptible=False) as bot:
+            async with Session(bot.url, "c", "s", record_dir=tmp_path) as s:
+                await asyncio.sleep(0.8)
+                return bot.received_total_ms, bot.received_ms
+    total, loud = run(go())
+    assert 600 <= total <= 1000 and loud == 0
+
+
+def test_stream_is_continuous_across_an_utterance(tmp_path):
+    async def go():
+        async with FakeBot(speak_ms=100, interruptible=False) as bot:
+            async with Session(bot.url, "c", "s", record_dir=tmp_path) as s:
+                t0 = s.now_ms()
+                await asyncio.sleep(0.3)
+                await s.send_audio(audio.tone(400, s.sr, amp=9000), label="x")
+                await asyncio.sleep(0.3)
+                return s.now_ms() - t0, bot.received_total_ms, bot.received_ms
+    elapsed, total, loud = run(go())
+    assert loud == pytest.approx(400, abs=20)
+    # no gap and no double-send: the bot received about as much audio as wall-clock elapsed
+    assert abs(total - elapsed) < 120
+
+
+def test_keepalive_can_be_disabled(tmp_path):
+    async def go():
+        async with FakeBot(speak_ms=100, interruptible=False) as bot:
+            async with Session(bot.url, "c", "s", record_dir=tmp_path, keepalive=False) as s:
+                await asyncio.sleep(0.5)
+                return bot.received_total_ms
+    assert run(go()) == 0
+
+
+def test_keepalive_silence_is_not_recorded_as_testbot_audio(tmp_path):
+    async def go():
+        async with FakeBot(speak_ms=100, interruptible=False) as bot:
+            async with Session(bot.url, "c", "s", record_dir=tmp_path) as s:
+                await asyncio.sleep(0.5)
+    run(go())
+    frames = [json.loads(l) for l in (tmp_path / "frames.jsonl").read_text().splitlines()]
+    assert not [f for f in frames if f["dir"] == "testbot"]

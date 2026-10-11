@@ -8,6 +8,7 @@ import websockets
 
 from . import audio, protocol
 from .events import Clock
+from .playout import UTTERANCE_GAP_MS
 from .recorder import RunRecorder
 
 TOKEN_HEADER = "X-Simulator-Token"
@@ -30,11 +31,13 @@ class Session:
     def __init__(self, url: str, call_sid: str, stream_sid: str, *, record_dir=None,
                  token: Optional[str] = None, expect_codec: Optional[str] = None,
                  expect_sample_rate: Optional[int] = None, handshake_timeout: float = 5.0,
-                 connect_timeout: float = 5.0, clock: Optional[Clock] = None):
+                 connect_timeout: float = 5.0, keepalive: bool = True,
+                 clock: Optional[Clock] = None):
         self.url, self.call_sid, self.stream_sid = url, call_sid, stream_sid
         self.token = token
         self.expect_codec, self.expect_sample_rate = expect_codec, expect_sample_rate
         self.handshake_timeout, self.connect_timeout = handshake_timeout, connect_timeout
+        self.keepalive = keepalive
         self.clock = clock or Clock()
         self._record_dir = record_dir or tempfile.mkdtemp(prefix="simulator-")
         # set by the handshake
@@ -47,14 +50,30 @@ class Session:
         self.transcripts: List[Tuple[float, str, str]] = []
         self.dropped_frames = 0
         self.error: Optional[BaseException] = None
+        self.close_info: Optional[Tuple[Optional[int], str]] = None  # set when the server hangs up
         self._ws = None
         self._rx: Optional[asyncio.Task] = None
+        self._ka: Optional[asyncio.Task] = None
+        self._talking = False
 
     def now_ms(self) -> float:
         return self.clock.ms()
 
     def bot_speech_ms(self) -> float:
-        return self.playout.current_run_ms(self.now_ms())
+        """How long the bot has been mid-utterance (0 if it is not speaking).
+
+        The bot's own ``bot_started_speaking`` / ``bot_stopped_speaking`` events are
+        authoritative: real speech has 150-500 ms pauses between phrases that audio
+        alone would read as the end of speech. Without those events, fall back to
+        audio with phrase pauses bridged.
+        """
+        started = self.events.find("bot_started_speaking", source="bot")
+        stopped = self.events.find("bot_stopped_speaking", source="bot")
+        if started or stopped:
+            last_start = started[-1].t_ms if started else float("-inf")
+            last_stop = stopped[-1].t_ms if stopped else float("-inf")
+            return self.now_ms() - last_start if last_start > last_stop else 0.0
+        return self.playout.current_run_ms(self.now_ms(), UTTERANCE_GAP_MS)
 
     async def __aenter__(self):
         headers = {TOKEN_HEADER: self.token} if self.token else None
@@ -75,6 +94,8 @@ class Session:
         self.events.add(self.now_ms(), "bot", "simulator_start", server_t_ms=hello.server_t_ms,
                         provider=self.provider, codec=self.codec, sample_rate=self.sr)
         self._rx = asyncio.create_task(self._receive())
+        if self.keepalive:
+            self._ka = asyncio.create_task(self._keepalive())
         return self
 
     async def _handshake(self) -> protocol.Msg:
@@ -99,7 +120,36 @@ class Session:
                                  f"server announced {hello.sample_rate}")
         return hello
 
+    async def _keepalive(self):
+        """Stream silence in real time whenever the caller is not talking.
+
+        A phone line never goes quiet on the wire: the agent's VAD needs the trailing
+        silence to decide the caller has finished, and idle-audio watchdogs expect frames.
+        """
+        frame = protocol.media_msg(audio.silence(20, self.sr), codec=self.codec, sample_rate=self.sr)
+        next_t = self.now_ms()
+        try:
+            while True:
+                next_t += 20
+                wait = (next_t - self.now_ms()) / 1000
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                else:
+                    next_t = self.now_ms()  # fell behind; do not burst to catch up
+                if not self._talking:
+                    await self._ws.send(frame)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return  # connection gone; the receive loop reports it
+
     async def __aexit__(self, *exc):
+        if self._ka:
+            self._ka.cancel()
+            try:
+                await self._ka
+            except (asyncio.CancelledError, Exception):
+                pass
         try:
             await self._ws.send(protocol.stop_msg(self.call_sid))
         except Exception:
@@ -143,13 +193,25 @@ class Session:
             raise
         except Exception as e:  # connection dropped etc.; surfaced via .error
             self.error = e
+        finally:
+            if self._ws is not None and self._ws.close_code is not None:
+                self.close_info = (self._ws.close_code, self._ws.close_reason or "")
+            elif self.error is not None:
+                self.close_info = (None, str(self.error))
 
     async def wait_for(self, pred: Callable[[], object], timeout: float = 5.0, poll: float = 0.01):
+        """Poll ``pred`` until truthy. Raises ``TimeoutError``, or ``ConnectionError`` as soon
+        as the server has hung up while the condition is still unmet."""
         deadline = asyncio.get_running_loop().time() + timeout
         while True:
             val = pred()
             if val:
                 return val
+            if self.close_info is not None:
+                code, reason = self.close_info
+                raise ConnectionError(
+                    f"server closed the connection (code {code}: {reason or 'no reason'}) "
+                    "before the condition was met")
             if asyncio.get_running_loop().time() >= deadline:
                 raise TimeoutError("condition not met within %.1fs" % timeout)
             await asyncio.sleep(poll)
@@ -160,15 +222,19 @@ class Session:
             raise ValueError("L16 PCM must have an even number of bytes")
         start = self.now_ms()
         self.events.add(start, "testbot", "testbot_audio_start", label=label)
-        for i, c in enumerate(audio.chunk(pcm, self.sr, 20)):
-            wait = (start + i * 20 - self.now_ms()) / 1000
+        self._talking = True
+        try:
+            for i, c in enumerate(audio.chunk(pcm, self.sr, 20)):
+                wait = (start + i * 20 - self.now_ms()) / 1000
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                t = self.now_ms()
+                await self._ws.send(protocol.media_msg(c, codec=self.codec, sample_rate=self.sr))
+                self.recorder.testbot_audio(t, c)
+            wait = (start + audio.pcm_ms(pcm, self.sr) - self.now_ms()) / 1000
             if wait > 0:
                 await asyncio.sleep(wait)
-            t = self.now_ms()
-            await self._ws.send(protocol.media_msg(c, codec=self.codec, sample_rate=self.sr))
-            self.recorder.testbot_audio(t, c)
-        wait = (start + audio.pcm_ms(pcm, self.sr) - self.now_ms()) / 1000
-        if wait > 0:
-            await asyncio.sleep(wait)
+        finally:
+            self._talking = False
         self.events.add(self.now_ms(), "testbot", "testbot_audio_end", label=label)
         return start

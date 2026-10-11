@@ -236,3 +236,44 @@ def test_events_reported_once_each_through_a_real_multi_hop_worker():
         "bot_started_speaking", "bot_stopped_speaking", "interruption",
     ):
         assert names.count(expected) == 1, (expected, names)
+
+
+# ---- broadcast frames: Pipecat emits each as TWO sibling frames with different ids ----
+class _Broadcaster(FrameProcessor):
+    """What the real output transport does for BotStarted/StoppedSpeaking."""
+
+    async def process_frame(self, frame, direction):
+        await super().process_frame(frame, direction)
+        if isinstance(frame, TextFrame):
+            await self.broadcast_frame(BotStartedSpeakingFrame)
+            await self.broadcast_frame(InterruptionFrame)
+        await self.push_frame(frame, direction)
+
+
+def test_broadcast_sibling_frames_are_reported_once():
+    names: list[str] = []
+
+    async def sink(payload: dict) -> None:
+        names.append(payload["name"])
+
+    async def go() -> None:
+        worker = PipelineWorker(
+            Pipeline([_Passthrough(), _Broadcaster(), _Passthrough()]),
+            params=PipelineParams(), enable_rtvi=False, idle_timeout_secs=None,
+        )
+        register_simulator_events(worker, sink)
+        await worker.queue_frames([TextFrame("go"), EndFrame()])
+        runner = WorkerRunner(handle_sigint=False)
+        await runner.add_workers(worker)
+        await runner.run()
+
+    asyncio.run(go())
+    assert names.count("bot_started_speaking") == 1, names
+    assert names.count("interruption") == 1, names
+
+
+def test_unlinked_distinct_frames_are_still_both_reported():
+    out, observer = collect()
+    push(observer, BotStartedSpeakingFrame())
+    push(observer, BotStartedSpeakingFrame())
+    assert len(out) == 2
