@@ -1,7 +1,7 @@
 import pytest
 
-from testbot.assertions import evaluate
-from testbot.metrics import longest_dead_air_ms, percentile
+from apps.simulator.assertions import evaluate
+from apps.simulator.metrics import longest_dead_air_ms, percentile
 
 
 def test_percentile_nearest_rank():

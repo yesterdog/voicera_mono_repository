@@ -1,6 +1,6 @@
 import pytest
 
-from testbot.behaviors import BargeInPolicy, FollowUpPolicy, ReAskPolicy
+from apps.simulator.behaviors import BargeInPolicy, FollowUpPolicy, ReAskPolicy
 
 
 # ---------------- barge-in ----------------

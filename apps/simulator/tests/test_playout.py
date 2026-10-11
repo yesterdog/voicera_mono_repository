@@ -1,8 +1,8 @@
 """Playout model: the bot sends TTS faster than real time, so *arrival* time is
 not *audible* time. Interruption analysis must run on what the caller would
 actually have heard, and `clearAudio` drops whatever has not played yet."""
-from testbot import audio
-from testbot.playout import Playout
+from apps.simulator import audio
+from apps.simulator.playout import Playout
 
 SR = 16000
 F = lambda ms, amp=8000: audio.tone(ms, SR, amp=amp)

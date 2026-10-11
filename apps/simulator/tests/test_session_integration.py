@@ -5,11 +5,11 @@ import json
 
 import pytest
 
-from conftest import SR, run
-from fake_bot import FakeBot
-from testbot import audio
-from testbot.session import Session
-from testbot.verifier import verify_backchannel, verify_barge_in
+from apps.simulator.tests.helpers import SR, run
+from apps.simulator.tests.fake_bot import FakeBot
+from apps.simulator import audio
+from apps.simulator.session import Session
+from apps.simulator.verifier import verify_backchannel, verify_barge_in
 
 
 async def fire_when_bot_talking(s, pcm, after_ms=500):

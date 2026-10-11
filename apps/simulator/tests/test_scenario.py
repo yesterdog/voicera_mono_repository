@@ -2,7 +2,7 @@ import copy
 
 import pytest
 
-from testbot.scenario import ScenarioError, load_scenario
+from apps.simulator.scenario import ScenarioError, load_scenario
 
 BASE = {
     "name": "barge-in mid sentence", "agent_id": "agent-123", "language": "hi",

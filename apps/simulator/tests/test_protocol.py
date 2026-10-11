@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from testbot import protocol
+from apps.simulator import protocol
 
 PCM = b"\x01\x00\x02\x00" * 160
 

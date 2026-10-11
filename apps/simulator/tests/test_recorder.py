@@ -3,8 +3,8 @@ import wave
 
 import numpy as np
 
-from testbot import audio
-from testbot.recorder import RunRecorder
+from apps.simulator import audio
+from apps.simulator.recorder import RunRecorder
 
 SR = 16000
 

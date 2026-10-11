@@ -1,6 +1,6 @@
 import json
 
-from testbot.events import Clock, EventLog
+from apps.simulator.events import Clock, EventLog
 
 
 def test_clock_is_relative_ms():

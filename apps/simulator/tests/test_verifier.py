@@ -1,10 +1,10 @@
 """The core promise: an interruption is *verified* only with independent evidence."""
 import pytest
 
-from testbot import audio
-from testbot.events import EventLog
-from testbot.playout import Playout
-from testbot.verifier import verify_backchannel, verify_barge_in
+from apps.simulator import audio
+from apps.simulator.events import EventLog
+from apps.simulator.playout import Playout
+from apps.simulator.verifier import verify_backchannel, verify_barge_in
 
 SR = 16000
 F = lambda ms: audio.tone(ms, SR, amp=8000)

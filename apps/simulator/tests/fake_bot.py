@@ -8,7 +8,7 @@ import json
 
 import websockets
 
-from testbot import audio
+from apps.simulator import audio
 
 SR = 16000
 

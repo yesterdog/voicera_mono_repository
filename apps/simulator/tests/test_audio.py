@@ -2,7 +2,7 @@ import wave
 
 import pytest
 
-from testbot import audio
+from apps.simulator import audio
 
 SR = 16000
 
