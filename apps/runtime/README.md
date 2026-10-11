@@ -136,6 +136,8 @@ Browse raw objects in the MinIO console at `http://localhost:9001`.
 | `WEBSOCKET_SAMPLE_RATE` | `16000` | Browser WebSocket audio sample rate |
 | `API_BASE_URL` | `http://localhost:8000/api/v1` | VoicEra API for agents + auth |
 | `INTERNAL_API_KEY` | — | Bot JWT minting for runtime → API |
+| `SIMULATOR_ENABLED` | unset | Enables `WS /simulator/agent/{org_id}/{agent_id}` for the [simulator](../simulator/README.md) (dev only) |
+| `SIMULATOR_TOKEN` | unset | Optional shared secret, sent as the `X-Simulator-Token` header |
 
 All variables live in the repository root [`.env.example`](../../.env.example).
 Inside Docker Compose, `API_BASE_URL` and `MINIO_ENDPOINT` are overridden for

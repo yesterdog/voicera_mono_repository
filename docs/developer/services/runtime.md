@@ -24,6 +24,7 @@ This page covers the service: its routes, how it reaches the API, and what it wr
 | GET | `/health` | `{"status": "ok", "service": "voicera-runtime"}` — static, no dependency checks |
 | GET, POST | `/answer` | Provider Stream XML, or 400 / 502 as text |
 | WS | `/agent/{org_id}/{agent_id}` | Media stream, optional `?call_id=` query parameter |
+| WS | `/simulator/agent/{org_id}/{agent_id}` | Testbot stream with telemetry. Off unless `SIMULATOR_ENABLED` is set. See [Simulator](simulator) |
 
 `/answer` requires both `agent_id` and `org_id` as query parameters; either missing returns 400. The webhook body is parsed by `decode_webhook_body()` from [`apps/telephony`](telephony), which accepts JSON or `x-www-form-urlencoded`, then merged with the query string.
 
@@ -144,6 +145,8 @@ Raw objects are browsable in the MinIO console at `http://localhost:9001`.
 | `WEBSOCKET_SAMPLE_RATE` | `16000` | Browser WebSocket audio sample rate |
 | `API_BASE_URL` | `http://localhost:8000/api/v1` | VoicEra API for agents + auth |
 | `INTERNAL_API_KEY` | — | Bot JWT minting for runtime → API |
+| `SIMULATOR_ENABLED` | unset | Enables the [simulator](simulator) WebSocket (development only) |
+| `SIMULATOR_TOKEN` | unset | Optional shared secret, sent as the `X-Simulator-Token` header |
 
 MinIO access is read straight from the environment by `object_storage.py`: `MINIO_ENDPOINT` (default `localhost:9000`), `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MINIO_SECURE`, and `MINIO_BUCKET` (default `voicera-calls`). `RUNTIME_HOST` and `RUNTIME_PORT` control the bind address when the module is run directly.
 
