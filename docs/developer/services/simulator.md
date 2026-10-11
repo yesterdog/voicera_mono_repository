@@ -6,8 +6,47 @@ description: A testbot that calls an agent like a telephony provider and produce
 `apps/simulator` is a test client, not a container. It connects to the runtime's simulator WebSocket, plays the part of a telephony provider's media stream, talks to any agent, and records everything. Its purpose is to check call quality: does the agent stop when the caller interrupts, how long does it take, does it recover, and what did the call sound like.
 
 <Note>
-Status: the connection layer, evidence model, and runtime support are built and tested, and a barge-in has been verified once against a live agent. The scenario runner (glue from scenario files to a finished run report), the LLM/ASR/TTS caller brain, and the real UI are not built yet. `apps/simulator/ui/mock/index.html` is a static mock with fabricated data.
+Status: the testbot, the runtime support, the API, the background job and the **Simulator page** (`/simulator` in the app) are built and tested. A barge-in and a backchannel run have been verified against a live Hindi agent (Sarvam STT and TTS, OpenRouter LLM). Not built yet: a judge for the agent's reply, scenario files with pass/fail thresholds, and live human steering.
 </Note>
+
+## The Simulator page
+
+Open **Simulator** in the sidebar. Press **Run simulation**, pick an agent, a scenario and the caller's language (it defaults to the agent's own), and the run appears in the list as *Queued*, then *Running*, then with a result. It takes about 10 to 30 seconds.
+
+**Scenarios**
+
+| Scenario | The caller | A good agent |
+| --- | --- | --- |
+| Barge-in | Interrupts the agent mid-sentence with a real question. | Stops quickly and answers. |
+| Backchannel | Makes a short acknowledging sound ("हाँ", "हो"). | Keeps going. |
+
+**List.** Filter by date range, who created the run, language (multi-select), result, status and agent. Rows refresh by themselves while a run is in progress.
+
+**Run detail.** A headline sentence says what happened ("The agent stopped 957 ms after the caller started talking, then replied."), with the numbers behind it: when the agent reacted, when the line went quiet, how long the reply took. The timeline shows the agent and the caller on one clock with the key moments marked, and the measured gap highlighted. Press **Play** to hear the call (both sides, or either one) and click the timeline or a line of the conversation to jump there. The conversation shows what each side said and what the agent actually understood. **Proof** lists the independent checks behind the result, and the event log lists every event.
+
+**Who can do what.** Everything is scoped to your organisation. Anyone in it can start and view runs. Admins and super admins can delete any run; members can delete only their own.
+
+## Requirements to run a simulation
+
+- The runtime has `SIMULATOR_ENABLED=1` (see below).
+- The organisation has a **Sarvam** key under Integrations. The simulated caller speaks with Bulbul using it, so each run uses a little of that quota.
+- The API worker can reach the runtime: it uses `SIMULATOR_RUNTIME_URL` (default `http://runtime:7860`) and `SIMULATOR_TOKEN`, which must match the runtime's token if one is set.
+
+## API
+
+All routes are under `/api/v1/simulator`, authenticated with the user's token and scoped to its organisation.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/presets` | Available scenarios and the languages each supports. |
+| POST | `/runs` | Queue a run: `{agent_id, preset, language}`. Returns 202 with the new run. |
+| GET | `/runs` | List runs, newest first. Filters: `date_from`, `date_to` (a date or an ISO timestamp, both inclusive), `created_by`, `agent_id`, `language` (repeatable), `status` (repeatable), `verdict` (repeatable), `limit`, `offset`. |
+| GET | `/runs/creators` | Who has created runs, with counts (for the filter). |
+| GET | `/runs/{run_id}` | The full run: verdict, metrics, timeline events, transcripts and waveform. `can_manage` says whether the caller may delete it. |
+| GET | `/runs/{run_id}/audio/{track}` | The recorded audio as WAV; `track` is `mixed`, `bot` or `testbot`. |
+| DELETE | `/runs/{run_id}` | Delete a run and its stored audio. Admins: any run. Members: their own. |
+
+Runs are stored in the `SimulatorRuns` collection and the audio in MinIO under `simulator/{org_id}/{run_id}/`. Executing a run is an ARQ job (`run_simulation`) on the existing worker.
 
 ## How it fits together
 
@@ -42,7 +81,7 @@ A telephony agent on an unsupported provider (such as `vi`) needs the `?provider
 The route has no user authentication. Enable it only on development or staging runtimes, and set `SIMULATOR_TOKEN` anywhere the runtime is reachable by others.
 </Warning>
 
-Simulator sessions do not create a CallLog. They never appear in call history, never touch campaigns, and write nothing to MinIO. The testbot keeps its own recording.
+Simulator sessions do not create a CallLog. They never appear in call history, never touch campaigns, and the runtime writes nothing to MinIO for them. The simulator stores its own recording (see the API section).
 
 ## Protocol
 
@@ -106,6 +145,8 @@ Run from the repository root. The suite covers the codec (checked against the st
 
 ## Not covered yet
 
-- A broad set of live-agent runs. One verified barge-in has been run against a real Hindi agent (Sarvam STT and TTS, OpenRouter LLM); the backchannel control, VAD-only interruption, the greeting guard and Marathi have not.
-- The scenario runner, caller brain (LLM judge, ASR and TTS in Hindi and Marathi), and the real UI.
+- A judge for the agent's reply. The result says plainly that the reply is "not judged yet"; the page shows what the agent said so you can read it.
+- Scenario files with expected answers and pass/fail thresholds, and a scheduled or CI regression run.
+- Live human steering (take over the caller mid-call).
+- A broad set of live-agent runs. Barge-in and backchannel have been run against a real Hindi agent; VAD-only interruption (`interruption_min_words=0`), the greeting guard and Marathi have not.
 - The `vi` provider's wire protocol, and the browser protobuf/RTVI protocol (browser agents are driven over a telephony wire format instead).

@@ -144,3 +144,30 @@ export function tickStep(durationMs: number): number {
   if (durationMs <= 0) return 1000;
   return STEPS.find((step) => durationMs / step <= 12) ?? STEPS[STEPS.length - 1];
 }
+
+const LABEL_CHAR_PX = 6.4; // average width of a 9px uppercase mono label character, incl. tracking
+const LABEL_PAD_PX = 16;
+
+/**
+ * Which row each marker label sits on, so labels from events that happen close together
+ * stack instead of hiding each other. Greedy by time: the first row with room wins.
+ */
+export function labelRows(
+  markers: TimelineMarker[],
+  durationMs: number,
+  trackWidthPx: number,
+  maxRows = 3,
+): number[] {
+  const rightEdge: number[] = Array(maxRows).fill(-Infinity);
+  return markers.map((m) => {
+    const x = durationMs > 0 ? (m.t_ms / durationMs) * trackWidthPx : 0;
+    const half = (m.label.length * LABEL_CHAR_PX + LABEL_PAD_PX) / 2;
+    let row = rightEdge.findIndex((edge) => x - half >= edge);
+    if (row === -1) {
+      // Everything is occupied: use the row whose label ends earliest.
+      row = rightEdge.indexOf(Math.min(...rightEdge));
+    }
+    rightEdge[row] = x + half;
+    return row;
+  });
+}

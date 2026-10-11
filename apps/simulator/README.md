@@ -10,13 +10,16 @@ Full documentation: [Simulator service page](../../docs/developer/services/simul
 | Module | Role |
 |--------|------|
 | `protocol.py`, `codec.py` | Plivo/Vobiz JSON wire protocol; mu-law (8 kHz) and L16 (16 kHz) audio |
-| `session.py` | Live websocket caller: handshake, recording, real-time paced `send_audio` |
+| `session.py` | Live websocket caller: handshake, recording, real-time paced `send_audio`, silence keepalive |
 | `playout.py` | Models what the caller actually *hears* (TTS arrives faster than real time; `clearAudio` flushes) |
 | `verifier.py` | `verify_barge_in` / `verify_backchannel` with independent evidence |
-| `behaviors.py` | Barge-in, re-ask and follow-up policies (pure logic) |
-| `scenario.py`, `assertions.py`, `metrics.py` | Strict scenario files, threshold checks, percentile, dead air |
+| `presets.py`, `caller_speech.py` | Built-in scenarios (Hindi, Marathi) and the caller's voice (Sarvam Bulbul) |
+| `runner.py`, `waveform.py` | One simulated call -> a JSON-ready result with timeline, transcripts and waveform peaks |
+| `behaviors.py`, `scenario.py`, `assertions.py`, `metrics.py` | Behaviour policies, strict scenario files, threshold checks (not wired to the runner yet) |
 | `events.py`, `recorder.py` | One reference clock, event log, time-aligned WAVs, replayable frames |
-| `ui/mock/` | Static dashboard mock with **fabricated** data (not wired to anything) |
+
+The API (`apps/api`: `routers/simulator.py`, `services/simulator_service.py`, `tasks/simulator_tasks.py`)
+stores and serves runs; the page lives in `frontend/src/components/simulator/`.
 
 ## Use
 

@@ -4,6 +4,7 @@ import { formatMs } from "@/lib/simulator-view";
 import type { SimulatorWaveform } from "@/lib/api/simulator";
 import {
   clamp,
+  labelRows,
   tickStep,
   xToTime,
   type MarkerKind,
@@ -12,8 +13,8 @@ import {
 
 const VIEW_W = 1000;
 const VIEW_H = 220;
-const AGENT_Y = 92;
-const CALLER_Y = 172;
+const AGENT_Y = 100;
+const CALLER_Y = 178;
 const HALF = 34;
 
 const MARKER_COLOR: Record<MarkerKind, string> = {
@@ -50,6 +51,7 @@ function Bars({ peaks, centreY, colour }: { peaks: number[]; centreY: number; co
 /** Two aligned waveforms (agent above, caller below) with the moments that matter marked on top. */
 export function RunTimeline({ waveform, durationMs, markers, span, playheadMs, onSeek }: Props) {
   const pct = (ms: number) => (durationMs > 0 ? clamp((ms / durationMs) * 100, 0, 100) : 0);
+  const rows = labelRows(markers, durationMs, VIEW_W);
   const step = tickStep(durationMs);
   const ticks: number[] = [];
   for (let t = 0; t <= durationMs; t += step) ticks.push(t);
@@ -99,16 +101,16 @@ export function RunTimeline({ waveform, durationMs, markers, span, playheadMs, o
           <Bars peaks={waveform.testbot} centreY={CALLER_Y} colour="var(--v-warning)" />
         </svg>
 
-        <span className="pointer-events-none absolute left-2.5 top-[52px] font-mono text-[9.5px] uppercase tracking-[.14em] text-v-muted">
+        <span className="pointer-events-none absolute left-2.5 top-[64px] font-mono text-[9.5px] uppercase tracking-[.14em] text-v-muted">
           Agent
         </span>
-        <span className="pointer-events-none absolute left-2.5 top-[132px] font-mono text-[9.5px] uppercase tracking-[.14em] text-v-muted">
+        <span className="pointer-events-none absolute left-2.5 top-[142px] font-mono text-[9.5px] uppercase tracking-[.14em] text-v-muted">
           Caller
         </span>
 
         {span ? (
           <div
-            className="pointer-events-none absolute bottom-0 top-9 border-x border-dashed border-v-warning bg-v-warn-tint/70"
+            className="pointer-events-none absolute bottom-0 top-14 border-x border-dashed border-v-warning bg-v-warn-tint/70"
             style={{ left: `${pct(span.fromMs)}%`, width: `${pct(span.toMs) - pct(span.fromMs)}%` }}
           >
             <span className="absolute inset-x-0 bottom-1.5 text-center font-mono text-[10px] font-semibold text-v-warn-ink">
@@ -127,7 +129,7 @@ export function RunTimeline({ waveform, durationMs, markers, span, playheadMs, o
             <span
               className="absolute -translate-x-1/2 whitespace-nowrap rounded-v-sm border bg-white px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-[.08em]"
               style={{
-                top: i % 2 === 0 ? 3 : 20,
+                top: 3 + (rows[i] ?? 0) * 17,
                 color: MARKER_COLOR[m.kind],
                 borderColor: MARKER_COLOR[m.kind],
                 left: pct(m.t_ms) < 7 ? "2.5rem" : pct(m.t_ms) > 93 ? "-2.5rem" : 0,

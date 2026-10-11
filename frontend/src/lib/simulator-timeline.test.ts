@@ -3,6 +3,7 @@ import {
   activeLineIndex,
   buildConversation,
   clamp,
+  labelRows,
   measuredSpan,
   timeToX,
   tickStep,
@@ -168,5 +169,37 @@ describe("tickStep", () => {
   it("is safe with no duration", () => {
     expect(tickStep(0)).toBe(1000);
     expect(tickStep(-5)).toBe(1000);
+  });
+});
+
+describe("labelRows", () => {
+  const m = (kind: string, t_ms: number, label = "Label") =>
+    ({ kind, label, t_ms }) as unknown as import("@/lib/simulator-timeline").TimelineMarker;
+
+  it("keeps well-separated labels on the first row", () => {
+    expect(labelRows([m("a", 0), m("b", 5000), m("c", 10000)], 10000, 1000)).toEqual([0, 0, 0]);
+  });
+  it("stacks labels that would overlap", () => {
+    const rows = labelRows([m("a", 4000), m("b", 4100), m("c", 4200)], 10000, 1000);
+    expect(new Set(rows).size).toBe(3);
+  });
+  it("reuses a row once the earlier label is out of the way", () => {
+    expect(labelRows([m("a", 1000), m("b", 1050), m("c", 9000)], 10000, 1000)).toEqual([0, 1, 0]);
+  });
+  it("never needs more rows than the cap, even for a pile-up", () => {
+    const pile = Array.from({ length: 8 }, (_, i) => m(`k${i}`, 5000 + i * 10));
+    const rows = labelRows(pile, 10000, 1000, 3);
+    expect(Math.max(...rows)).toBeLessThanOrEqual(2);
+  });
+  it("accounts for longer labels being wider", () => {
+    // 80 px apart: enough room for two short labels, not for two long ones
+    const narrow = labelRows([m("a", 1000, "Hi"), m("b", 1800, "Hi")], 10000, 1000);
+    const wide = labelRows([m("a", 1000, "Agent reacts"), m("b", 1800, "Agent reacts")], 10000, 1000);
+    expect(narrow).toEqual([0, 0]);
+    expect(wide).toEqual([0, 1]);
+  });
+  it("copes with no markers and a zero-length run", () => {
+    expect(labelRows([], 10000, 1000)).toEqual([]);
+    expect(labelRows([m("a", 0)], 0, 1000)).toEqual([0]);
   });
 });

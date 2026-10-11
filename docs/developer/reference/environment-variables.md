@@ -88,6 +88,7 @@ python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().
 | `WEBSOCKET_SAMPLE_RATE` | `16000` | No | Sample rate for browser WebSocket agents (protobuf/RTVI clients). |
 | `SIMULATOR_ENABLED` | unset | No | Set to `1` to enable the `/simulator/agent/...` WebSocket used by the testbot. Development and staging only. |
 | `SIMULATOR_TOKEN` | unset | No | Optional shared secret for the simulator WebSocket, sent in the `X-Simulator-Token` header. |
+| `SIMULATOR_RUNTIME_URL` | `http://runtime:7860` | No | Where the API worker connects to run simulations (the runtime's in-network address). The worker also reads `SIMULATOR_TOKEN`. |
 | `RUNTIME_HOST` | `0.0.0.0` | No | Bind address, read in `apps/runtime/app.py` when started through `main()`. |
 | `RUNTIME_PORT` | `7860` | No | Bind port, read in `apps/runtime/app.py` when started through `main()`. |
 | `INTERNAL_API_KEY` | empty | Effectively yes | The runtime's `X-API-Key` for service routes on the API. |
