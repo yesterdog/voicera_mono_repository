@@ -1,0 +1,189 @@
+"""Simulator API: start simulated calls against an agent and review the results.
+
+Every route is scoped to the organisation in the caller's token. Everyone in the
+organisation can start and view runs; deleting follows ``simulator_service.can_manage``
+(admins: any run; members: their own).
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi.responses import StreamingResponse
+
+from app.auth import get_current_user
+from app.models.simulator import (
+    SimulatorCreators,
+    SimulatorPresets,
+    SimulatorRunCreate,
+    SimulatorRunDetail,
+    SimulatorRunList,
+    SimulatorRunSummary,
+)
+from app.services import agent_service, simulator_service
+from app.services.agent_service import AgentNotFoundError
+from app.services.simulator_service import SimulatorRunNotFoundError
+from app.storage.minio_client import MinIOStorage
+from app.storage.minio_stream import stream_minio_object
+from app.tasks.arq import enqueue_job
+from app.tasks.function_names import FunctionNames
+from apps.simulator import presets as presets_mod
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/simulator", tags=["simulator"])
+
+Track = Literal["bot", "testbot", "mixed"]
+
+
+def _require_org(current_user: dict[str, Any]) -> str:
+    org_id = current_user.get("org_id")
+    if not org_id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "No active organisation in token")
+    return str(org_id)
+
+
+def _not_found(exc: SimulatorRunNotFoundError) -> HTTPException:
+    return HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
+
+
+def _summary(doc: dict[str, Any], current_user: dict[str, Any]) -> dict[str, Any]:
+    metrics = doc.get("metrics") or {}
+    return {
+        **{k: doc.get(k) for k in (
+            "run_id", "agent_id", "agent_name", "created_by", "created_at", "started_at", "finished_at",
+            "status", "preset_id", "preset_label", "kind", "language", "verdict_status", "failure_reason",
+            "error")},
+        "stop_latency_ms": metrics.get("stop_latency_ms"),
+        "signal_latency_ms": metrics.get("signal_latency_ms"),
+        "duration_ms": metrics.get("duration_ms"),
+        "can_manage": simulator_service.can_manage(current_user, doc),
+    }
+
+
+@router.get("/presets", response_model=SimulatorPresets)
+async def list_presets(_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return {"presets": [p.to_dict() for p in presets_mod.list_presets()]}
+
+
+@router.post("/runs", response_model=SimulatorRunSummary, status_code=status.HTTP_202_ACCEPTED)
+async def create_run(
+    body: SimulatorRunCreate,
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Queue a simulated call against one of the organisation's agents."""
+    org_id = _require_org(current_user)
+    try:
+        presets_mod.resolve(body.preset, body.language)
+    except (presets_mod.UnknownPreset, presets_mod.UnknownLanguage) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    try:
+        agent = agent_service.get_agent(org_id, body.agent_id)
+    except AgentNotFoundError as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    if agent.get("archived"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Archived agents cannot be simulated")
+
+    run = simulator_service.create_run(
+        org_id, str(current_user["email"]), agent_id=body.agent_id,
+        agent_name=str(agent.get("name") or body.agent_id), preset_id=body.preset, language=body.language)
+    try:
+        await enqueue_job(FunctionNames.RUN_SIMULATION, org_id, run["run_id"])
+    except Exception as exc:
+        logger.exception("Could not enqueue simulator run %s", run["run_id"])
+        simulator_service.fail_run(
+            org_id, run["run_id"], "Could not queue the run: the job queue is unavailable. Try again shortly.")
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "The job queue is unavailable") from exc
+    return _summary(run, current_user)
+
+
+@router.get("/runs", response_model=SimulatorRunList)
+async def list_runs(
+    date_from: str | None = Query(None, description="YYYY-MM-DD or ISO timestamp, inclusive"),
+    date_to: str | None = Query(None, description="YYYY-MM-DD or ISO timestamp, inclusive"),
+    created_by: str | None = None,
+    agent_id: str | None = None,
+    language: list[str] | None = Query(None),
+    status_: list[str] | None = Query(None, alias="status"),
+    verdict: list[str] | None = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    org_id = _require_org(current_user)
+    try:
+        rows, total = simulator_service.list_runs(
+            org_id, date_from=date_from, date_to=date_to, created_by=created_by, agent_id=agent_id,
+            languages=language, statuses=status_, verdicts=verdict, limit=limit, offset=offset)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"runs": [_summary(r, current_user) for r in rows], "total": total, "limit": limit, "offset": offset}
+
+
+@router.get("/runs/creators", response_model=SimulatorCreators)
+async def list_creators(current_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    return {"creators": simulator_service.list_creators(_require_org(current_user))}
+
+
+@router.get("/runs/{run_id}", response_model=SimulatorRunDetail)
+async def get_run(run_id: str, current_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    org_id = _require_org(current_user)
+    try:
+        doc = simulator_service.get_run(org_id, run_id)
+    except SimulatorRunNotFoundError as exc:
+        raise _not_found(exc) from exc
+    keys = ((doc.get("artifacts") or {}).get("keys")) or {}
+    return {
+        **_summary(doc, current_user),
+        **{k: doc.get(k) for k in ("provider", "codec", "sample_rate", "verdict", "waveform", "caller")},
+        "metrics": doc.get("metrics") or {},
+        "events": doc.get("events") or [],
+        "transcripts": doc.get("transcripts") or [],
+        "audio_tracks": sorted(t for t in keys if t in ("bot", "testbot", "mixed")),
+    }
+
+
+@router.get("/runs/{run_id}/audio/{track}")
+async def get_run_audio(
+    run_id: str,
+    track: Track,
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> StreamingResponse:
+    org_id = _require_org(current_user)
+    try:
+        doc = simulator_service.get_run(org_id, run_id)
+    except SimulatorRunNotFoundError as exc:
+        raise _not_found(exc) from exc
+    artifacts = doc.get("artifacts") or {}
+    key = (artifacts.get("keys") or {}).get(track)
+    if not key:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No {track} audio for this run")
+    storage = MinIOStorage()
+    bucket = artifacts.get("bucket") or storage.default_bucket
+    if not storage.object_exists(bucket, key):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Audio file not found")
+    return stream_minio_object(storage, bucket, key, "audio/wav")
+
+
+@router.delete("/runs/{run_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_run(run_id: str, current_user: dict[str, Any] = Depends(get_current_user)) -> Response:
+    org_id = _require_org(current_user)
+    try:
+        doc = simulator_service.get_run(org_id, run_id)
+    except SimulatorRunNotFoundError as exc:
+        raise _not_found(exc) from exc
+    if not simulator_service.can_manage(current_user, doc):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the creator or an admin can delete this run")
+    removed = simulator_service.delete_run(org_id, run_id)
+    artifacts = removed.get("artifacts") or {}
+    if artifacts.get("keys"):
+        storage = MinIOStorage()
+        bucket = artifacts.get("bucket") or storage.default_bucket
+        for key in artifacts["keys"].values():
+            try:
+                storage.client.remove_object(bucket, key)
+            except Exception:  # the run is gone either way; a leftover file is only storage
+                logger.warning("Could not remove simulator audio %s/%s", bucket, key, exc_info=True)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

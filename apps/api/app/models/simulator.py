@@ -1,0 +1,72 @@
+"""Request and response models for the simulator API."""
+
+from __future__ import annotations
+
+from typing import Any, Optional
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class SimulatorRunCreate(BaseModel):
+    agent_id: str = Field(min_length=1)
+    preset: str = Field(min_length=1)
+    language: str = Field(min_length=1)
+
+
+class SimulatorRunSummary(BaseModel):
+    """One row of the run list (no timeline, transcript or waveform)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    run_id: str
+    agent_id: str
+    agent_name: str
+    created_by: str
+    created_at: str
+    started_at: Optional[str] = None
+    finished_at: Optional[str] = None
+    status: str
+    preset_id: str
+    preset_label: str
+    kind: str
+    language: str
+    verdict_status: Optional[str] = None
+    failure_reason: Optional[str] = None
+    error: Optional[str] = None
+    stop_latency_ms: Optional[float] = None
+    signal_latency_ms: Optional[float] = None
+    duration_ms: Optional[float] = None
+    can_manage: bool = False
+
+
+class SimulatorRunDetail(SimulatorRunSummary):
+    provider: Optional[str] = None
+    codec: Optional[str] = None
+    sample_rate: Optional[int] = None
+    verdict: Optional[dict[str, Any]] = None
+    metrics: dict[str, Any] = Field(default_factory=dict)
+    events: list[dict[str, Any]] = Field(default_factory=list)
+    transcripts: list[dict[str, Any]] = Field(default_factory=list)
+    waveform: Optional[dict[str, Any]] = None
+    caller: Optional[dict[str, Any]] = None
+    audio_tracks: list[str] = Field(default_factory=list)
+
+
+class SimulatorRunList(BaseModel):
+    runs: list[SimulatorRunSummary]
+    total: int
+    limit: int
+    offset: int
+
+
+class SimulatorCreator(BaseModel):
+    email: str
+    count: int
+
+
+class SimulatorCreators(BaseModel):
+    creators: list[SimulatorCreator]
+
+
+class SimulatorPresets(BaseModel):
+    presets: list[dict[str, Any]]

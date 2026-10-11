@@ -272,6 +272,19 @@ def _ensure_queued_runs(db: Database, existing: set[str]) -> None:
     )
 
 
+def _ensure_simulator_runs(db: Database, existing: set[str]) -> None:
+    if "SimulatorRuns" not in existing:
+        logger.info("Creating SimulatorRuns collection")
+    else:
+        logger.debug("SimulatorRuns already exists; ensuring indexes")
+
+    runs = db["SimulatorRuns"]
+    _ensure_index(runs, "run_id", name="run_id_unique", unique=True)
+    # The run list: one org, newest first, optionally narrowed by creator.
+    _ensure_index(runs, [("org_id", 1), ("created_at", -1)], name="org_created_at")
+    _ensure_index(runs, [("org_id", 1), ("created_by", 1), ("created_at", -1)], name="org_creator_created_at")
+
+
 def initialize_database() -> None:
     """
     Ensure auth collections and indexes exist.
@@ -294,12 +307,13 @@ def initialize_database() -> None:
         _ensure_call_metrics(db, existing)
         _ensure_campaigns(db, existing)
         _ensure_queued_runs(db, existing)
+        _ensure_simulator_runs(db, existing)
 
         logger.info(
             "Database initialization completed "
             "(Organizations, Users, Memberships, ProviderAuth, Agents, "
             "PhoneNumbers, PhoneNumberEvents, KnowledgeDocuments, CallLogs, "
-            "CallMetrics, Campaigns, QueuedRuns)"
+            "CallMetrics, Campaigns, QueuedRuns, SimulatorRuns)"
         )
     except Exception as exc:
         logger.error("Error initializing database: %s", exc)

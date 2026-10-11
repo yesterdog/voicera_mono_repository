@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Iterator
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
@@ -43,6 +43,7 @@ from app.services.inbound_call_service import InboundCallError, register_inbound
 from app.services.outbound_call_service import OutboundCallError, initiate_outbound_call
 from app.services.web_call_service import WebCallError, register_web_call
 from app.storage.minio_client import MinIOStorage
+from app.storage.minio_stream import artifact_content_type, stream_minio_object
 
 router = APIRouter(prefix="/calls", tags=["calls"])
 
@@ -90,31 +91,6 @@ def _raise_call_metrics_not_found(exc: CallMetricsNotFoundError) -> None:
         status_code=status.HTTP_404_NOT_FOUND,
         detail=str(exc),
     ) from exc
-
-
-def _artifact_content_type(object_name: str, default: str) -> str:
-    if object_name.endswith(".wav"):
-        return "audio/wav"
-    if object_name.endswith(".mp3"):
-        return "audio/mpeg"
-    if object_name.endswith(".txt"):
-        return "text/plain; charset=utf-8"
-    return default
-
-
-def _stream_minio_object(bucket_name: str, object_name: str, content_type: str):
-    storage = MinIOStorage()
-
-    def iterator() -> Iterator[bytes]:
-        response = storage.client.get_object(bucket_name, object_name)
-        try:
-            for chunk in response.stream(32 * 1024):
-                yield chunk
-        finally:
-            response.close()
-            response.release_conn()
-
-    return StreamingResponse(iterator(), media_type=content_type)
 
 
 @router.post(
@@ -260,8 +236,8 @@ async def get_call_recording(
             detail=f"Recording file not found: {object_name}",
         )
 
-    content_type = _artifact_content_type(object_name, "audio/wav")
-    return _stream_minio_object(bucket_name, object_name, content_type)
+    content_type = artifact_content_type(object_name, "audio/wav")
+    return stream_minio_object(storage, bucket_name, object_name, content_type)
 
 
 @router.get("/{call_id}/transcript")
@@ -298,8 +274,8 @@ async def get_call_transcript(
             detail=f"Transcript file not found: {object_name}",
         )
 
-    content_type = _artifact_content_type(object_name, "text/plain; charset=utf-8")
-    return _stream_minio_object(bucket_name, object_name, content_type)
+    content_type = artifact_content_type(object_name, "text/plain; charset=utf-8")
+    return stream_minio_object(storage, bucket_name, object_name, content_type)
 
 
 @router.get("/{call_id}/metrics", response_model=CallMetricsResponse)
