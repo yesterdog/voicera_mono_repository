@@ -11,6 +11,7 @@ from starlette.websockets import WebSocket
 from apps.runtime.constants import telephony_sample_rate, websocket_sample_rate
 from apps.runtime.services.ai_service_factory import build_ai_services
 from apps.runtime.services.pipecat.pipeline import run_pipeline
+from apps.runtime.services.pipecat.simulator_events import EventSink
 from apps.telephony.rates import resolve_pipeline_rates
 from apps.telephony.registry import get_pipeline_rate_resolver
 from apps.telephony.serializers import create_frame_serializer
@@ -27,8 +28,13 @@ async def run_telephony_bot(
     agent: dict[str, Any],
     custom_variables: dict[str, Any] | None = None,
     sample_rate: int | None = None,
+    event_sink: EventSink | None = None,
 ) -> None:
-    """Run the Pipecat pipeline for a telephony media stream."""
+    """Run the Pipecat pipeline for a telephony media stream.
+
+    ``event_sink`` (simulator sessions only) receives timestamped pipeline
+    telemetry and finished transcript turns.
+    """
     if get_pipeline_rate_resolver(provider) is not None:
         stt, tts, llm = await build_ai_services(agent)
         rates = resolve_pipeline_rates(provider, tts)
@@ -62,6 +68,7 @@ async def run_telephony_bot(
             tts=tts,
             llm=llm,
             recording_sample_rate=rates.recording_rate,
+            event_sink=event_sink,
         )
         return
 
@@ -83,6 +90,7 @@ async def run_telephony_bot(
         custom_variables=custom_variables,
         session_label=f"call_sid={call_sid}",
         finalize_call=True,
+        event_sink=event_sink,
     )
 
 

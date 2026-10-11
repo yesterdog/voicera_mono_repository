@@ -15,6 +15,11 @@ from apps.runtime.services.pipecat.hold import hold_from_behaviour
 from apps.runtime.services.pipecat.idle import UserOnlineDetectionHandler
 from apps.runtime.services.pipecat.lifecycle import SessionContext, run_with_lifecycle
 from apps.runtime.services.pipecat.metrics import CallMetricsWriter, register_call_metrics
+from apps.runtime.services.pipecat.simulator_events import (
+    EventSink,
+    register_simulator_events,
+    register_simulator_transcripts,
+)
 
 
 async def run_pipeline(
@@ -32,6 +37,7 @@ async def run_pipeline(
     tts: Any | None = None,
     llm: Any | None = None,
     recording_sample_rate: int | None = None,
+    event_sink: EventSink | None = None,
 ) -> None:
     """Shared Pipecat pipeline for telephony and browser WebSocket agents."""
     if stt is None or tts is None or llm is None:
@@ -81,6 +87,12 @@ async def run_pipeline(
         )
         register_call_metrics(components.worker, metrics_writer)
         components.metrics_writer = metrics_writer
+
+    if event_sink is not None:
+        register_simulator_events(components.worker, event_sink)
+        register_simulator_transcripts(
+            components.user_aggregator, components.assistant_aggregator, event_sink
+        )
 
     register_all_handlers(
         components,
