@@ -28,7 +28,7 @@ Commits since the merge base (oldest first): merge `d4f7d2f`, bot-side port `6b0
 ## Decisions
 - Transport (phase 1): the testbot connects directly to the runtime's simulator WebSocket and acts as the provider's media stream. Real PSTN via Vobiz outbound is a later phase using the same Session logic.
 - **Default wire format is mu-law 8 kHz** (the runtime default for telephony), with L16 16 kHz for Vobiz at 16 kHz. The server announces the format in `simulator_start`; the Session adopts it and can assert an expectation. So quality tests exercise the same codec loss callers experience.
-- Supported agents: telephony category, provider `vobiz` or `plivo`. Browser (protobuf/RTVI) agents and `vi` are out of scope for now.
+- Supported agents: **any**. The wire protocol is `?provider=` if given, else the agent's own telephony provider, else `vobiz`. Reason: creating a telephony agent through the API provisions an application in the real Vobiz/Plivo account, which a test must not do. A `websocket`-category agent needs no provisioning. The `vi` provider and the browser protobuf protocol are not spoken by the simulator.
 - Interruption proof: independent evidence (audible-at-fire, audio stopped on the playout model, `clearAudio`/`interruption` signal, reply addresses it), plus a backchannel negative control. See the docs page.
 - RBAC (UI mock only): org-scoped via JWT `org_id`; owner vs member. Owners manage all org runs; members see org runs but only re-run/delete/steer their own. This mirrors the existing meetings behaviour and is an **assumption to confirm**.
 - Steering modes (UI mock only): Auto (brain decides, reproducible), Assisted (brain proposes, human approves), Manual (human drives).

@@ -3,7 +3,7 @@ title: Simulator (apps/simulator)
 description: A testbot that calls an agent like a telephony provider and produces verifiable evidence about interruptions, latency, and call quality.
 ---
 
-`apps/simulator` is a test client, not a container. It connects to the runtime's simulator WebSocket, plays the part of a telephony provider's media stream, talks to the agent, and records everything. Its purpose is to check call quality: does the agent stop when the caller interrupts, how long does it take, does it recover, and what did the call sound like.
+`apps/simulator` is a test client, not a container. It connects to the runtime's simulator WebSocket, plays the part of a telephony provider's media stream, talks to any agent, and records everything. Its purpose is to check call quality: does the agent stop when the caller interrupts, how long does it take, does it recover, and what did the call sound like.
 
 <Note>
 Status: the connection layer, evidence model, and runtime support are built and tested. The scenario runner (glue from scenario files to a finished run report), the LLM/ASR/TTS caller brain, and the real UI are not built yet. `apps/simulator/ui/mock/index.html` is a static mock with fabricated data.
@@ -30,7 +30,13 @@ The route is off by default.
 | `SIMULATOR_ENABLED` | unset | Set to `1`, `true`, `yes`, or `on` to accept simulator connections. When unset, the WebSocket is closed with code 1008 before any backend call. |
 | `SIMULATOR_TOKEN` | unset | Optional shared secret. When set, clients must send it in the `X-Simulator-Token` header. It is not accepted in the URL, so it never lands in access logs. |
 
-Only telephony agents with provider `vobiz` or `plivo` are supported. Other agents are closed with code 1008 and a reason.
+Any agent can be driven. The simulator needs a media-stream protocol, not a provisioned phone application, so a `websocket`-category agent works without any telephony account. The wire protocol is chosen in this order:
+
+1. `?provider=vobiz` or `?provider=plivo` in the URL, if present.
+2. The agent's own telephony provider, for telephony agents.
+3. `vobiz`, for agents with no telephony provider.
+
+A telephony agent on an unsupported provider (such as `vi`) needs the `?provider=` override. Anything unsupported is closed with code 1008 and a reason.
 
 <Warning>
 The route has no user authentication. Enable it only on development or staging runtimes, and set `SIMULATOR_TOKEN` anywhere the runtime is reachable by others.
@@ -40,7 +46,7 @@ Simulator sessions do not create a CallLog. They never appear in call history, n
 
 ## Protocol
 
-The testbot connects to `ws://{host}/simulator/agent/{org_id}/{agent_id}` and sends the provider `start` event, exactly as Vobiz or Plivo would:
+The testbot connects to `ws://{host}/simulator/agent/{org_id}/{agent_id}[?provider=...]` and sends the provider `start` event, exactly as Vobiz or Plivo would:
 
 ```json
 { "event": "start", "start": { "callSid": "c1", "streamSid": "s1" } }
@@ -94,4 +100,4 @@ Run from the repository root. The suite covers the codec (checked against the st
 
 - A run against a live agent with real STT, LLM, and TTS providers.
 - The scenario runner, caller brain (LLM, ASR, TTS in Hindi and Marathi), and the real UI.
-- Browser-category (protobuf/RTVI) agents and the `vi` provider.
+- The `vi` provider's wire protocol, and the browser protobuf/RTVI protocol (browser agents are driven over a telephony wire format instead).

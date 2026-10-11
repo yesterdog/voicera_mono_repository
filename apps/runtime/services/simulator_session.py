@@ -1,8 +1,7 @@
 """Gate, provider support and handshake for the simulator route.
 
-The simulator route lets the testbot (``apps/simulator``) drive a telephony
-agent exactly like a provider media stream while receiving ``bot_event``
-telemetry. It is OFF unless ``SIMULATOR_ENABLED`` is truthy and can
+The simulator route lets the testbot (``apps/simulator``) drive an agent over
+a telephony media-stream protocol while receiving ``bot_event`` telemetry. It is OFF unless ``SIMULATOR_ENABLED`` is truthy and can
 additionally require a shared secret in the ``X-Simulator-Token`` header.
 """
 
@@ -14,6 +13,7 @@ import os
 from collections.abc import Mapping
 
 SUPPORTED_PROVIDERS = frozenset({"vobiz", "plivo"})
+DEFAULT_PROVIDER = "vobiz"
 _TRUTHY = {"1", "true", "yes", "on"}
 
 
@@ -52,6 +52,27 @@ def ensure_supported_provider(provider: str | None) -> str:
             f"Simulator supports {sorted(SUPPORTED_PROVIDERS)}, got {provider!r}"
         )
     return name
+
+
+def resolve_provider(agent: Mapping[str, object], requested: str | None) -> str:
+    """Pick the telephony wire protocol the simulator speaks for ``agent``.
+
+    The simulator only needs a media-stream protocol, not a provisioned phone
+    application, so any agent can be driven:
+
+    * an explicit ``requested`` provider wins;
+    * otherwise a telephony agent uses its own configured provider;
+    * otherwise (websocket-category agents) ``DEFAULT_PROVIDER``.
+    """
+    if requested:
+        return ensure_supported_provider(requested)
+    category = str(agent.get("agent_category") or "websocket").strip().lower()
+    if category == "telephony":
+        telephony = agent.get("telephony") or {}
+        return ensure_supported_provider(
+            telephony.get("provider") if isinstance(telephony, Mapping) else None
+        )
+    return DEFAULT_PROVIDER
 
 
 def wire_format(provider: str, sample_rate: int) -> dict[str, object]:

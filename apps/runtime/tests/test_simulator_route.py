@@ -126,17 +126,43 @@ def test_sixteen_khz_vobiz_is_announced_as_l16(client, monkeypatch, backend, run
 
 
 @pytest.mark.parametrize(
-    "agent",
-    [_agent(category="websocket"), _agent(provider="vi"), _agent(provider="")],
+    "agent,query",
+    [
+        (_agent(provider="vi"), ""),            # telephony agent on an unsupported provider
+        (_agent(provider=""), ""),              # telephony agent with no provider
+        (_agent(category="websocket"), "?provider=twilio"),  # unsupported override
+    ],
 )
-def test_unsupported_agents_are_closed_with_a_reason(client, monkeypatch, backend, runner, agent):
+def test_unsupported_wire_format_is_closed_with_a_reason(client, monkeypatch, backend, runner, agent, query):
     _enable(monkeypatch)
     backend.get_agent.return_value = agent
-    with client.websocket_connect(URL) as ws:
+    with client.websocket_connect(URL + query) as ws:
         with pytest.raises(WebSocketDisconnect) as exc:
             ws.receive_text()
     assert exc.value.code == 1008
     runner.assert_not_called()
+
+
+def test_websocket_agent_needs_no_telephony_and_defaults_to_vobiz(client, monkeypatch, backend, runner):
+    """Browser-category agents have no provider application; the simulator can still
+    drive them over a telephony wire format."""
+    _enable(monkeypatch)
+    monkeypatch.setenv("SAMPLE_RATE", "8000")
+    backend.get_agent.return_value = {"agent_id": "agent1", "agent_category": "websocket"}
+    with client.websocket_connect(URL) as ws:
+        ws.send_text(START)
+        hello = json.loads(ws.receive_text())
+    assert (hello["provider"], hello["codec"]) == ("vobiz", "mulaw")
+    assert runner.await_args.kwargs["provider"] == "vobiz"
+
+
+def test_provider_query_overrides_the_agents_provider(client, monkeypatch, backend, runner):
+    _enable(monkeypatch)
+    with client.websocket_connect(URL + "?provider=plivo") as ws:
+        ws.send_text(START)
+        hello = json.loads(ws.receive_text())
+    assert hello["provider"] == "plivo"
+    assert runner.await_args.kwargs["provider"] == "plivo"
 
 
 def test_backend_error_closes_with_1011(client, monkeypatch, backend, runner):

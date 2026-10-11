@@ -1,4 +1,4 @@
-"""Simulator WebSocket: drive a telephony agent from the testbot with telemetry."""
+"""Simulator WebSocket: drive an agent from the testbot with telemetry."""
 
 from __future__ import annotations
 
@@ -10,14 +10,14 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from loguru import logger
 
 from apps.runtime.constants import telephony_sample_rate
-from apps.runtime.services.agent_routing import AgentRoutingError, telephony_provider
+from apps.runtime.services.agent_routing import AgentRoutingError
 from apps.runtime.services.backend import BackendError, backend_client
 from apps.runtime.services.pipecat.runners import run_telephony_bot
 from apps.runtime.services.simulator_session import (
     SimulatorGate,
     UnsupportedSimulatorProvider,
     build_simulator_start,
-    ensure_supported_provider,
+    resolve_provider,
 )
 
 router = APIRouter()
@@ -36,7 +36,9 @@ async def _close(websocket: WebSocket, code: int, reason: str) -> None:
 async def simulator_websocket(websocket: WebSocket, org_id: str, agent_id: str) -> None:
     """Run the agent's pipeline against the testbot's simulated provider stream.
 
-    Disabled unless ``SIMULATOR_ENABLED`` is set; ``SIMULATOR_TOKEN`` (if set)
+    The wire protocol is the agent's own telephony provider, or ``?provider=``
+    (``vobiz``/``plivo``) to choose one, defaulting to ``vobiz`` for agents with
+    no telephony provider. Disabled unless ``SIMULATOR_ENABLED`` is set; ``SIMULATOR_TOKEN`` (if set)
     must be sent in the ``X-Simulator-Token`` header. No call log is created, so
     simulator traffic never reaches production call history or campaigns.
     """
@@ -50,7 +52,7 @@ async def simulator_websocket(websocket: WebSocket, org_id: str, agent_id: str) 
     call_sid: str | None = None
     try:
         agent = await backend_client.get_agent(agent_id, org_id)
-        provider = ensure_supported_provider(telephony_provider(agent))
+        provider = resolve_provider(agent, websocket.query_params.get("provider"))
         sample_rate = telephony_sample_rate()
 
         try:

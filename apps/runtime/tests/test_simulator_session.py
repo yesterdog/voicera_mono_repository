@@ -12,6 +12,7 @@ from apps.runtime.services.simulator_session import (
     build_simulator_start,
     ensure_supported_provider,
     is_enabled,
+    resolve_provider,
     wire_format,
 )
 
@@ -89,3 +90,41 @@ def test_build_simulator_start_message():
         "codec": "mulaw",
         "sample_rate": 8000,
     }
+
+
+# ---- which wire format to speak ------------------------------------------
+
+
+def _agent(category, provider=None):
+    agent = {"agent_category": category}
+    if provider is not None:
+        agent["telephony"] = {"provider": provider}
+    return agent
+
+
+def test_telephony_agent_uses_its_own_provider():
+    assert resolve_provider(_agent("telephony", "plivo"), None) == "plivo"
+    assert resolve_provider(_agent("telephony", " Vobiz "), None) == "vobiz"
+
+
+def test_websocket_agent_defaults_to_vobiz_wire_format():
+    assert resolve_provider(_agent("websocket"), None) == "vobiz"
+    assert resolve_provider({}, None) == "vobiz"  # category defaults to websocket
+
+
+def test_explicit_provider_overrides_the_agent():
+    assert resolve_provider(_agent("telephony", "vobiz"), "plivo") == "plivo"
+    assert resolve_provider(_agent("websocket"), " Plivo ") == "plivo"
+
+
+@pytest.mark.parametrize("requested", ["vi", "twilio"])
+def test_unsupported_override_rejected(requested):
+    with pytest.raises(UnsupportedSimulatorProvider):
+        resolve_provider(_agent("websocket"), requested)
+
+
+@pytest.mark.parametrize("provider", ["vi", "", None])
+def test_telephony_agent_with_unsupported_provider_needs_an_override(provider):
+    with pytest.raises(UnsupportedSimulatorProvider):
+        resolve_provider(_agent("telephony", provider), None)
+    assert resolve_provider(_agent("telephony", provider), "vobiz") == "vobiz"
