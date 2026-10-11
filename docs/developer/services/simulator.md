@@ -6,7 +6,7 @@ description: A testbot that calls an agent like a telephony provider and produce
 `apps/simulator` is a test client, not a container. It connects to the runtime's simulator WebSocket, plays the part of a telephony provider's media stream, talks to any agent, and records everything. Its purpose is to check call quality: does the agent stop when the caller interrupts, how long does it take, does it recover, and what did the call sound like.
 
 <Note>
-Status: the connection layer, evidence model, and runtime support are built and tested. The scenario runner (glue from scenario files to a finished run report), the LLM/ASR/TTS caller brain, and the real UI are not built yet. `apps/simulator/ui/mock/index.html` is a static mock with fabricated data.
+Status: the connection layer, evidence model, and runtime support are built and tested, and a barge-in has been verified once against a live agent. The scenario runner (glue from scenario files to a finished run report), the LLM/ASR/TTS caller brain, and the real UI are not built yet. `apps/simulator/ui/mock/index.html` is a static mock with fabricated data.
 </Note>
 
 ## How it fits together
@@ -81,12 +81,20 @@ The default is mu-law at 8 kHz, which is also what real telephony delivers, so q
 
 A transcript alone cannot show that the agent stopped. The verifier requires independent evidence, all measured on one clock in the testbot:
 
-1. **The agent was audibly speaking** when the caller started talking. If it was silent, the result is `invalid`, not a pass.
-2. **The agent's audio stopped.** The testbot models what the caller would hear: the runtime sends TTS faster than real time and `clearAudio` discards what has not yet played. Stop latency is the end of the last audible audio minus the moment the caller started.
-3. **The agent signalled it.** A `clearAudio` or an `interruption` event arrived in the window. Audio that merely ends because the sentence ended does not count.
-4. **The next reply addressed the interruption.** Judged by the caller brain; a missing judgment is reported as `unverified`, never as a pass.
+1. **The agent was audibly speaking** when the caller started talking. Real speech has 150–500 ms pauses between phrases, so "speaking" is judged over a whole utterance (pauses up to 600 ms are bridged), and the testbot times a barge-in from the agent's own `bot_started_speaking` event. If the agent was silent, the result is `invalid`, not a pass.
+2. **The agent signalled it.** A `clearAudio` or an `interruption` event arrived in the window, and the earliest one counts. Audio that merely ends because the sentence ended does not count.
+3. **The agent's audio stopped.** The testbot models what the caller would hear: the runtime sends TTS faster than real time and `clearAudio` discards what has not yet played. The `interruption` event is observed slightly before the `clearAudio` reaches the wire (about 130 ms in the real pipeline), so the cut is the `clearAudio` when one follows within 500 ms. Audio must be quiet shortly after the cut. Stop latency is the end of the last audible audio minus the moment the caller started.
+4. **The next reply addressed the interruption.** Judged by the caller brain. A missing judgment is reported as `unverified`, never as a pass.
+
+The result also carries `signal_latency_ms` (the caller starts talking until the agent reacts) next to `stop_latency_ms` (until the line goes silent).
+
+When the agent gives no signal at all, a reply cannot be told apart from a phrase pause, so the verdict assumes a reply takes longer than 600 ms to start. A real STT, LLM and TTS round trip comfortably does.
 
 A short backchannel ("hmm") is run as a negative control: the agent must not stop. If the agent has `ignore_user_speech_before_greeting` enabled, a barge-in during the greeting is reported as a warning, not a failure.
+
+## Behaving like a phone line
+
+The testbot streams audio continuously, sending silence whenever the caller is quiet, as a provider does. The agent's voice-activity detection needs that trailing silence to decide the caller has finished, so a testbot that only sent audio while talking would leave the agent waiting. Pass `keepalive=False` to `Session` to turn it off.
 
 ## Running the tests
 
@@ -98,6 +106,6 @@ Run from the repository root. The suite covers the codec (checked against the st
 
 ## Not covered yet
 
-- A run against a live agent with real STT, LLM, and TTS providers.
-- The scenario runner, caller brain (LLM, ASR, TTS in Hindi and Marathi), and the real UI.
+- A broad set of live-agent runs. One verified barge-in has been run against a real Hindi agent (Sarvam STT and TTS, OpenRouter LLM); the backchannel control, VAD-only interruption, the greeting guard and Marathi have not.
+- The scenario runner, caller brain (LLM judge, ASR and TTS in Hindi and Marathi), and the real UI.
 - The `vi` provider's wire protocol, and the browser protobuf/RTVI protocol (browser agents are driven over a telephony wire format instead).
