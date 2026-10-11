@@ -188,7 +188,9 @@ class Session:
                     self.transcripts.append((t, m.role, m.content))
                     self.events.add(t, "bot", "transcript", role=m.role, content=m.content)
                 elif m.kind == "bot_event":
-                    self.events.add(t, "bot", m.name, server_t_ms=m.t_ms)
+                    extra = {k: v for k, v in (m.raw or {}).items()
+                             if k not in ("event", "name", "t_ms")}
+                    self.events.add(t, "bot", m.name, server_t_ms=m.t_ms, **extra)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # connection dropped etc.; surfaced via .error

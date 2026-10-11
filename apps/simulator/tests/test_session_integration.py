@@ -292,3 +292,16 @@ def test_keepalive_silence_is_not_recorded_as_testbot_audio(tmp_path):
     run(go())
     frames = [json.loads(l) for l in (tmp_path / "frames.jsonl").read_text().splitlines()]
     assert not [f for f in frames if f["dir"] == "testbot"]
+
+
+def test_bot_event_payload_fields_are_kept_in_the_event_log(tmp_path):
+    """The observer's user_transcript carries what the agent heard in `text`."""
+    async def go():
+        async with FakeBot(speak_ms=100, extra_events=[
+                {"name": "user_transcript", "text": "रुकिए, मुझे कुछ पूछना है।"}]) as bot:
+            async with Session(bot.url, "c", "s", record_dir=tmp_path) as s:
+                await s.wait_for(lambda: s.events.first("user_transcript"), timeout=3)
+                return s.events.first("user_transcript")
+    ev = run(go())
+    assert ev.data["text"] == "रुकिए, मुझे कुछ पूछना है।"
+    assert ev.data["server_t_ms"] == 1.0 and "event" not in ev.data and "name" not in ev.data

@@ -17,7 +17,7 @@ class FakeBot:
     def __init__(self, speak_ms=3000, interruptible=True, min_interrupt_ms=0,
                  send_clear=True, send_events=True, reply_ms=300,
                  wire="mulaw", sample_rate=None, handshake=True, announce=None,
-                 pause_ms=0, phrase_ms=0, close_after_handshake=None):
+                 pause_ms=0, phrase_ms=0, close_after_handshake=None, extra_events=()):
         self.speak_ms, self.interruptible = speak_ms, interruptible
         self.min_interrupt_ms, self.send_clear = min_interrupt_ms, send_clear
         self.send_events, self.reply_ms = send_events, reply_ms
@@ -27,6 +27,7 @@ class FakeBot:
         self.announce = announce  # override the announced wire format (mismatch tests)
         self.pause_ms, self.phrase_ms = pause_ms, phrase_ms  # natural phrase pauses inside one utterance
         self.close_after_handshake = close_after_handshake  # (code, reason)
+        self.extra_events = list(extra_events)  # raw bot_event payloads sent after the handshake
         self.received_ms = 0.0        # non-silent caller audio only
         self.received_total_ms = 0.0  # everything, including keepalive silence
         self.got_start = None
@@ -92,6 +93,8 @@ class FakeBot:
             code, reason = self.close_after_handshake
             await ws.close(code=code, reason=reason)
             return
+        for extra in self.extra_events:
+            await ws.send(json.dumps({"event": "bot_event", "t_ms": 1.0, **extra}))
         speaker = asyncio.create_task(self._speak(ws))
         loud = 0.0
         try:
@@ -133,4 +136,6 @@ class FakeBot:
         await ws.send(json.dumps({"event": "transcript", "role": "assistant",
                                   "content": "ज़रूर, मैं लिंक भेजती हूँ।", "timestamp": "t",
                                   "interrupted": False}))
+        await self._ev(ws, "bot_started_speaking")
         await self._send_frames(ws, self.reply_ms)
+        await self._ev(ws, "bot_stopped_speaking")
