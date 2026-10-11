@@ -6,6 +6,7 @@ import {
   Activity,
   BookOpen,
   Clock,
+  FlaskConical,
   FileText,
   Hash,
   Layers,
@@ -96,6 +97,14 @@ export function AppSidebar() {
           active: isRoute("/analytics"),
           onClick: () => router.push("/analytics"),
           tourId: "nav-analytics",
+        },
+        {
+          key: "simulator",
+          label: "Simulator",
+          icon: <FlaskConical className={iconClass} strokeWidth={1.8} />,
+          active: pathname === "/simulator" || pathname.startsWith("/simulator/"),
+          onClick: () => router.push("/simulator"),
+          tourId: "nav-simulator",
         },
         {
           key: "telemetry",

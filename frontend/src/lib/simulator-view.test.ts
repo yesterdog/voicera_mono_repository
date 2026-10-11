@@ -1,0 +1,129 @@
+import { describe, expect, it } from "vitest";
+import {
+  checkLabel,
+  eventLabel,
+  formatMs,
+  headline,
+  languageLabel,
+  runIsActive,
+  verdictMeta,
+} from "@/lib/simulator-view";
+
+describe("formatMs", () => {
+  it("uses ms below a second and seconds above", () => {
+    expect(formatMs(957.4)).toBe("957 ms");
+    expect(formatMs(2204.4)).toBe("2.2 s");
+    expect(formatMs(1000)).toBe("1.0 s");
+    expect(formatMs(0)).toBe("0 ms");
+  });
+  it("shows a dash when there is no value", () => {
+    expect(formatMs(null)).toBe("–");
+    expect(formatMs(undefined)).toBe("–");
+    expect(formatMs(Number.NaN)).toBe("–");
+  });
+});
+
+describe("verdictMeta", () => {
+  it("covers every verdict", () => {
+    expect(verdictMeta("completed", "pass")).toMatchObject({ label: "Passed", tone: "live" });
+    expect(verdictMeta("completed", "fail")).toMatchObject({ label: "Failed", tone: "danger" });
+    expect(verdictMeta("completed", "warn")).toMatchObject({ label: "Warning", tone: "warn" });
+    expect(verdictMeta("completed", "invalid")).toMatchObject({ label: "Invalid test", tone: "draft" });
+    expect(verdictMeta("completed", "unverified")).toMatchObject({ label: "Unverified", tone: "warn" });
+  });
+  it("shows the run state when there is no verdict yet", () => {
+    expect(verdictMeta("queued", null)).toMatchObject({ label: "Queued", tone: "neutral" });
+    expect(verdictMeta("running", null)).toMatchObject({ label: "Running", tone: "accent" });
+    expect(verdictMeta("failed", null)).toMatchObject({ label: "Run failed", tone: "danger" });
+  });
+  it("a run that errored beats any stale verdict", () => {
+    expect(verdictMeta("failed", "pass").label).toBe("Run failed");
+  });
+  it("unknown verdicts degrade gracefully", () => {
+    expect(verdictMeta("completed", "mystery").label).toBe("mystery");
+    expect(verdictMeta("completed", null).label).toBe("No verdict");
+  });
+});
+
+describe("runIsActive", () => {
+  it("is true only while queued or running", () => {
+    expect(runIsActive("queued")).toBe(true);
+    expect(runIsActive("running")).toBe(true);
+    expect(runIsActive("completed")).toBe(false);
+    expect(runIsActive("failed")).toBe(false);
+  });
+});
+
+describe("languageLabel", () => {
+  it("names the supported languages", () => {
+    expect(languageLabel("hi")).toBe("Hindi");
+    expect(languageLabel("mr")).toBe("Marathi");
+    expect(languageLabel("xx")).toBe("xx");
+  });
+});
+
+describe("checkLabel", () => {
+  it("explains each proof check in plain words", () => {
+    expect(checkLabel("speaking_at_fire")).toMatch(/speaking when the caller started/i);
+    expect(checkLabel("audio_stopped")).toMatch(/audio stopped/i);
+    expect(checkLabel("bot_signal")).toMatch(/signalled/i);
+    expect(checkLabel("content_addressed")).toMatch(/reply/i);
+    expect(checkLabel("not_interrupted")).toMatch(/kept (talking|going)/i);
+    expect(checkLabel("something_else")).toBe("something else");
+  });
+});
+
+describe("headline", () => {
+  const base = { status: "completed", kind: "barge_in", error: null, failure_reason: null } as const;
+
+  it("barge-in pass states the numbers", () => {
+    expect(
+      headline({ ...base, verdict_status: "pass", stop_latency_ms: 957.4, signal_latency_ms: 855.3, reply_started: true }),
+    ).toBe("The agent stopped 957 ms after the caller started talking, then replied.");
+  });
+  it("barge-in pass without a reply says so", () => {
+    expect(
+      headline({ ...base, verdict_status: "pass", stop_latency_ms: 2204, signal_latency_ms: 2074, reply_started: false }),
+    ).toBe("The agent stopped 2.2 s after the caller started talking, but did not reply in time.");
+  });
+  it("failures say what went wrong", () => {
+    expect(headline({ ...base, verdict_status: "fail", failure_reason: "did_not_stop" })).toBe(
+      "The agent kept talking over the caller.",
+    );
+    expect(headline({ ...base, verdict_status: "fail", failure_reason: "no_bot_signal" })).toMatch(/never signalled/);
+    expect(headline({ ...base, verdict_status: "fail", failure_reason: "too_slow", stop_latency_ms: 3100 })).toMatch(/3\.1 s/);
+    expect(headline({ ...base, verdict_status: "fail", failure_reason: "ignored_content" })).toMatch(/did not address/);
+  });
+  it("an invalid test explains why nothing was tested", () => {
+    expect(headline({ ...base, verdict_status: "invalid", failure_reason: "not_speaking" })).toMatch(/not speaking/);
+  });
+  it("backchannel outcomes", () => {
+    const bc = { ...base, kind: "backchannel" } as const;
+    expect(headline({ ...bc, verdict_status: "pass" })).toBe(
+      "The agent kept talking through a short acknowledgement, as it should.",
+    );
+    expect(headline({ ...bc, verdict_status: "fail", failure_reason: "wrongly_interrupted" })).toBe(
+      "The agent stopped for a short acknowledgement it should have ignored.",
+    );
+  });
+  it("run states and errors", () => {
+    expect(headline({ ...base, status: "queued", verdict_status: null })).toMatch(/waiting/i);
+    expect(headline({ ...base, status: "running", verdict_status: null })).toMatch(/in progress/i);
+    expect(headline({ ...base, status: "failed", verdict_status: null, error: "pipeline 1011" })).toBe("pipeline 1011");
+    expect(headline({ ...base, status: "failed", verdict_status: null, error: null })).toBe("The run failed.");
+  });
+});
+
+describe("eventLabel", () => {
+  it("names the telemetry events in plain words", () => {
+    expect(eventLabel("bot_started_speaking")).toBe("Agent starts speaking");
+    expect(eventLabel("bot_stopped_speaking")).toBe("Agent stops speaking");
+    expect(eventLabel("barge_in_fired")).toBe("Caller starts talking");
+    expect(eventLabel("interruption")).toBe("Agent interrupts itself");
+    expect(eventLabel("clear_received")).toBe("Line cut (clearAudio)");
+    expect(eventLabel("user_transcript")).toBe("Agent understood the caller");
+  });
+  it("falls back to readable text for events it does not know", () => {
+    expect(eventLabel("some_new_event")).toBe("some new event");
+  });
+});

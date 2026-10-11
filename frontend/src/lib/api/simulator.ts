@@ -1,0 +1,189 @@
+import { apiFetch, apiFetchBlob } from "@/lib/api/http";
+
+export type RunStatus = "queued" | "running" | "completed" | "failed";
+export type VerdictStatus = "pass" | "fail" | "warn" | "invalid" | "unverified";
+export type AudioTrack = "mixed" | "bot" | "testbot";
+
+export interface SimulatorCheck {
+  name: string;
+  passed: boolean | null;
+  detail: string;
+}
+
+export interface SimulatorVerdict {
+  status: VerdictStatus;
+  verified: boolean;
+  failure_reason: string | null;
+  stop_latency_ms: number | null;
+  signal_latency_ms: number | null;
+  checks: SimulatorCheck[];
+}
+
+export interface SimulatorEvent {
+  t_ms: number;
+  source: "bot" | "testbot";
+  name: string;
+  text?: string;
+  label?: string;
+}
+
+export interface SimulatorTranscript {
+  t_ms: number;
+  role: string;
+  content: string;
+}
+
+export interface SimulatorCaller {
+  text: string;
+  language: string;
+  fire_ms: number | null;
+  end_ms: number | null;
+}
+
+export interface SimulatorWaveform {
+  bins: number;
+  bin_ms: number;
+  bot: number[];
+  testbot: number[];
+}
+
+export interface SimulatorMetrics {
+  stop_latency_ms?: number | null;
+  signal_latency_ms?: number | null;
+  reply_started?: boolean;
+  reply_latency_ms?: number | null;
+  caller_utterance_ms?: number | null;
+  agent_speech_before_ms?: number | null;
+  interrupted?: boolean;
+  duration_ms?: number | null;
+}
+
+export interface SimulatorRunSummary {
+  run_id: string;
+  agent_id: string;
+  agent_name: string;
+  created_by: string;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  status: RunStatus;
+  preset_id: string;
+  preset_label: string;
+  kind: "barge_in" | "backchannel";
+  language: string;
+  verdict_status: VerdictStatus | null;
+  failure_reason: string | null;
+  error: string | null;
+  stop_latency_ms: number | null;
+  signal_latency_ms: number | null;
+  duration_ms: number | null;
+  can_manage: boolean;
+}
+
+export interface SimulatorRunDetail extends SimulatorRunSummary {
+  provider: string | null;
+  codec: string | null;
+  sample_rate: number | null;
+  verdict: SimulatorVerdict | null;
+  metrics: SimulatorMetrics;
+  events: SimulatorEvent[];
+  transcripts: SimulatorTranscript[];
+  waveform: SimulatorWaveform | null;
+  caller: SimulatorCaller | null;
+  audio_tracks: AudioTrack[];
+}
+
+export interface SimulatorRunList {
+  runs: SimulatorRunSummary[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface SimulatorPreset {
+  id: string;
+  label: string;
+  description: string;
+  kind: "barge_in" | "backchannel";
+  languages: string[];
+  trigger_after_ms: number;
+}
+
+export interface SimulatorCreator {
+  email: string;
+  count: number;
+}
+
+export interface RunsFilter {
+  dateFrom?: string;
+  dateTo?: string;
+  createdBy?: string;
+  agentId?: string;
+  languages?: string[];
+  statuses?: string[];
+  verdicts?: string[];
+  limit?: number;
+  offset?: number;
+}
+
+/** Query string for GET /simulator/runs. Order is fixed so URLs are stable and testable. */
+export function buildRunsQuery(filter: RunsFilter): string {
+  const params = new URLSearchParams();
+  if (filter.dateFrom) params.set("date_from", filter.dateFrom);
+  if (filter.dateTo) params.set("date_to", filter.dateTo);
+  if (filter.createdBy) params.set("created_by", filter.createdBy);
+  if (filter.agentId) params.set("agent_id", filter.agentId);
+  for (const v of filter.languages ?? []) if (v) params.append("language", v);
+  for (const v of filter.statuses ?? []) if (v) params.append("status", v);
+  for (const v of filter.verdicts ?? []) if (v) params.append("verdict", v);
+  if (filter.limit !== undefined) params.set("limit", String(filter.limit));
+  if (filter.offset !== undefined) params.set("offset", String(filter.offset));
+  const query = params.toString();
+  return query ? `?${query}` : "";
+}
+
+/** Local day bounds from the date filter -> the UTC instants the API compares against. */
+export function rangeToParams(
+  range: { from: Date | null; to: Date | null } | null,
+): Pick<RunsFilter, "dateFrom" | "dateTo"> {
+  if (!range || !range.from || !range.to) return {};
+  return { dateFrom: range.from.toISOString(), dateTo: range.to.toISOString() };
+}
+
+export async function listPresets(): Promise<SimulatorPreset[]> {
+  const res = await apiFetch<{ presets: SimulatorPreset[] }>("/simulator/presets");
+  return res.presets;
+}
+
+export async function createRun(payload: {
+  agent_id: string;
+  preset: string;
+  language: string;
+}): Promise<SimulatorRunSummary> {
+  return apiFetch<SimulatorRunSummary>("/simulator/runs", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function listRuns(filter: RunsFilter = {}): Promise<SimulatorRunList> {
+  return apiFetch<SimulatorRunList>(`/simulator/runs${buildRunsQuery(filter)}`);
+}
+
+export async function listCreators(): Promise<SimulatorCreator[]> {
+  const res = await apiFetch<{ creators: SimulatorCreator[] }>("/simulator/runs/creators");
+  return res.creators;
+}
+
+export async function getRun(runId: string): Promise<SimulatorRunDetail> {
+  return apiFetch<SimulatorRunDetail>(`/simulator/runs/${encodeURIComponent(runId)}`);
+}
+
+export async function deleteRun(runId: string): Promise<void> {
+  return apiFetch<void>(`/simulator/runs/${encodeURIComponent(runId)}`, { method: "DELETE" });
+}
+
+/** The recorded audio needs the Bearer token, so it is fetched as a blob for an <audio> element. */
+export async function fetchRunAudio(runId: string, track: AudioTrack): Promise<Blob> {
+  return apiFetchBlob(`/simulator/runs/${encodeURIComponent(runId)}/audio/${track}`);
+}

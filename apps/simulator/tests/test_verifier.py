@@ -278,3 +278,46 @@ def test_no_signal_means_no_signal_latency():
     r = verify_barge_in(1000, speech((0, 5000)), EventLog(), next_reply_ok=True,
                         stop_window_ms=1500, observed_until_ms=5000)
     assert r.signal_latency_ms is None
+
+
+# ---- the evidence text is shown to people: it must say "agent" and "caller", not internals ----
+import re
+
+
+def _all_details(*results):
+    return " ".join(c.detail for r in results for c in r.checks)
+
+
+def test_evidence_text_never_leaks_internal_names():
+    passed = verify_barge_in(1000, bot_talking(clear_at=1050), log_with((1050, "clear_received")),
+                             next_reply_ok=True)
+    invalid = verify_barge_in(2000, bot_talking(total_ms=500), EventLog(), next_reply_ok=True)
+    kept = verify_barge_in(1000, bot_talking(total_ms=5000), EventLog(), next_reply_ok=True,
+                           stop_window_ms=1500)
+    silent_end = verify_barge_in(1000, bot_talking(total_ms=1100), EventLog(), next_reply_ok=True)
+    slow = verify_barge_in(1000, bot_talking(clear_at=1900), log_with((1900, "clear_received")),
+                           next_reply_ok=True, max_stop_ms=500)
+    ignored = verify_barge_in(1000, bot_talking(clear_at=1100), log_with((1100, "clear_received")),
+                              next_reply_ok=False)
+    unjudged = verify_barge_in(1000, bot_talking(clear_at=1100), log_with((1100, "clear_received")),
+                               next_reply_ok=None, require_content=False)
+    playing_on = verify_barge_in(1000, speech((0, 3000)), log_with((1050, "interruption")),
+                                 next_reply_ok=True, observed_until_ms=3000)
+    bc_ok = verify_backchannel(1000, bot_talking(total_ms=3000), EventLog())
+    bc_bad = verify_backchannel(1000, bot_talking(clear_at=1100), log_with((1100, "clear_received")))
+    bc_silent = verify_backchannel(2000, bot_talking(total_ms=500), EventLog())
+    text = _all_details(passed, invalid, kept, silent_end, slow, ignored, unjudged, playing_on,
+                        bc_ok, bc_bad, bc_silent)
+    assert text.strip()
+    assert not re.search(r"\b(testbot|bot|clear_received|barge_in)\b", text, re.I), text
+    assert "agent" in text.lower() and "caller" in text.lower()
+
+
+def test_signal_names_are_human_readable():
+    p = speech((0, 1200)); p.on_clear(1200)
+    r = verify_barge_in(1000, p, log_with((1100, "interruption"), (1200, "clear_received")),
+                        next_reply_ok=True, observed_until_ms=2500)
+    assert r.checks[2].detail == "interruption event at 1100 ms"
+    p2 = speech((0, 1100)); p2.on_clear(1100)
+    r2 = verify_barge_in(1000, p2, log_with((1100, "clear_received")), next_reply_ok=True, observed_until_ms=2500)
+    assert r2.checks[2].detail == "clearAudio at 1100 ms"

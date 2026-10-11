@@ -151,3 +151,21 @@ def test_uses_the_preset_line_for_the_language(tmp_path):
         return audio.tone(300, sample_rate, amp=9000)
     go(dict(speak_ms=4000), tmp_path, synth=spy, language="mr")
     assert seen["language"] == "mr" and "थांबा" in seen["text"] and seen["rate"] == 8000
+
+
+def test_run_waits_for_the_reply_to_finish_so_its_text_is_captured(tmp_path):
+    """A turn's transcript only exists once the turn ends; ending the run at the reply's
+    first sound would leave the page unable to show what the agent answered."""
+    result, _ = go(dict(speak_ms=4000, reply_ms=900, transcript_after_audio=True), tmp_path,
+                   reply_wait_s=4)
+    texts = [t["content"] for t in result.doc["transcripts"]]
+    assert any("लिंक" in t for t in texts), texts
+    stops = [e for e in result.doc["events"] if e["name"] == "bot_stopped_speaking"]
+    assert max(e["t_ms"] for e in stops) < result.doc["metrics"]["duration_ms"]   # ended after the reply
+
+
+def test_a_reply_that_never_ends_does_not_hang_the_run(tmp_path):
+    result, _ = go(dict(speak_ms=4000, reply_ms=20000, transcript_after_audio=True), tmp_path,
+                   reply_wait_s=1.5)
+    assert result.doc["status"] == "completed"
+    assert result.doc["metrics"]["duration_ms"] < 12000

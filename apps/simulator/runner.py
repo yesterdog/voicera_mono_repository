@@ -23,6 +23,7 @@ from .verifier import verify_backchannel, verify_barge_in
 SynthFn = Callable[[str, str, int], Awaitable[bytes]]  # (text, language, sample_rate) -> PCM16
 
 BACKCHANNEL_HOLD_S = 2.0
+TRANSCRIPT_GRACE_S = 0.8   # a turn's text is reported just after the turn ends
 _ARTIFACTS = ("bot.wav", "testbot.wav", "mixed.wav", "events.jsonl")
 _TIMELINE_EVENTS = frozenset({
     "simulator_start", "bot_started_speaking", "bot_stopped_speaking", "tts_started", "tts_stopped",
@@ -139,7 +140,9 @@ async def _drive(req: RunRequest, preset, text: str, trigger: int, synth: SynthF
     if preset.kind == "barge_in":
         sig = await _await_reaction(s, fire, req.reaction_timeout_s)
         if sig is not None:
-            await _await_reply(s, sig.t_ms, req.reply_wait_s)
+            reply = await _await_reply(s, sig.t_ms, req.reply_wait_s)
+            if reply is not None:
+                await _await_reply_end(s, reply.t_ms, req.reply_wait_s)
     else:
         await asyncio.sleep(BACKCHANNEL_HOLD_S)
 
@@ -188,9 +191,22 @@ async def _await_reaction(s: Session, fire: float, timeout_s: float):
         return reaction()
 
 
-async def _await_reply(s: Session, after_ms: float, timeout_s: float) -> None:
+async def _await_reply(s: Session, after_ms: float, timeout_s: float):
     try:
-        await s.wait_for(lambda: s.events.first("bot_started_speaking", after_ms=after_ms + 1,
+        return await s.wait_for(lambda: s.events.first("bot_started_speaking", after_ms=after_ms + 1,
+                                                       source="bot"), timeout=timeout_s)
+    except (TimeoutError, ConnectionError):
+        return None
+
+
+async def _await_reply_end(s: Session, reply_started_ms: float, timeout_s: float) -> None:
+    """Let the reply finish so its transcript (reported when the turn ends) is captured.
+
+    Bounded: a very long reply is cut off at ``timeout_s`` and simply has no transcript.
+    """
+    try:
+        await s.wait_for(lambda: s.events.first("bot_stopped_speaking", after_ms=reply_started_ms + 1,
                                                 source="bot"), timeout=timeout_s)
+        await asyncio.sleep(TRANSCRIPT_GRACE_S)
     except (TimeoutError, ConnectionError):
         pass
