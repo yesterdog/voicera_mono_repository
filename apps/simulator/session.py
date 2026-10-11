@@ -1,8 +1,8 @@
-"""A live connection to the Voicera websocket as a (simulated) caller."""
+"""A live connection to the Voicera simulator websocket as a (simulated) caller."""
 import asyncio
 import tempfile
-from pathlib import Path
 from typing import Callable, List, Optional, Tuple
+from urllib.parse import urlsplit, urlunsplit
 
 import websockets
 
@@ -10,19 +10,42 @@ from . import audio, protocol
 from .events import Clock
 from .recorder import RunRecorder
 
+TOKEN_HEADER = "X-Simulator-Token"
+
+
+class HandshakeError(ConnectionError):
+    """The server did not announce (or announced an unexpected) wire format."""
+
+
+def simulator_url(base: str, org_id: str, agent_id: str) -> str:
+    """``http(s)://host`` or ``ws(s)://host`` -> ``ws(s)://host/simulator/agent/{org}/{agent}``."""
+    parts = urlsplit(base)
+    scheme = {"http": "ws", "https": "wss", "ws": "ws", "wss": "wss"}.get(parts.scheme)
+    if scheme is None or not parts.netloc:
+        raise ValueError(f"expected an http(s)/ws(s) base URL, got {base!r}")
+    return urlunsplit((scheme, parts.netloc, f"/simulator/agent/{org_id}/{agent_id}", "", ""))
+
 
 class Session:
-    def __init__(self, url: str, call_sid: str, stream_sid: str, record_dir=None,
-                 sample_rate: int = 16000, connect_timeout: float = 5.0, clock: Optional[Clock] = None):
+    def __init__(self, url: str, call_sid: str, stream_sid: str, *, record_dir=None,
+                 token: Optional[str] = None, expect_codec: Optional[str] = None,
+                 expect_sample_rate: Optional[int] = None, handshake_timeout: float = 5.0,
+                 connect_timeout: float = 5.0, clock: Optional[Clock] = None):
         self.url, self.call_sid, self.stream_sid = url, call_sid, stream_sid
-        self.sr = sample_rate
-        self.connect_timeout = connect_timeout
+        self.token = token
+        self.expect_codec, self.expect_sample_rate = expect_codec, expect_sample_rate
+        self.handshake_timeout, self.connect_timeout = handshake_timeout, connect_timeout
         self.clock = clock or Clock()
-        self.recorder = RunRecorder(record_dir or tempfile.mkdtemp(prefix="testbot-"), sample_rate)
-        self.events = self.recorder.events
-        self.playout = self.recorder.bot_playout
+        self._record_dir = record_dir or tempfile.mkdtemp(prefix="simulator-")
+        # set by the handshake
+        self.codec: Optional[str] = None
+        self.sr: int = 0
+        self.provider: Optional[str] = None
+        self.recorder: Optional[RunRecorder] = None
+        self.events = None
+        self.playout = None
         self.transcripts: List[Tuple[float, str, str]] = []
-        self.test_start_received = False
+        self.dropped_frames = 0
         self.error: Optional[BaseException] = None
         self._ws = None
         self._rx: Optional[asyncio.Task] = None
@@ -34,14 +57,47 @@ class Session:
         return self.playout.current_run_ms(self.now_ms())
 
     async def __aenter__(self):
+        headers = {TOKEN_HEADER: self.token} if self.token else None
         try:
             self._ws = await websockets.connect(self.url, open_timeout=self.connect_timeout,
-                                                max_size=None)
+                                                max_size=None, additional_headers=headers)
         except (OSError, asyncio.TimeoutError, websockets.WebSocketException) as e:
             raise ConnectionError(f"cannot connect to {self.url}: {e}") from e
-        await self._ws.send(protocol.start_msg(self.call_sid, self.stream_sid))
+        try:
+            await self._ws.send(protocol.start_msg(self.call_sid, self.stream_sid))
+            hello = await self._handshake()
+        except BaseException:
+            await self._ws.close()
+            raise
+        self.codec, self.sr, self.provider = hello.codec, hello.sample_rate, hello.provider
+        self.recorder = RunRecorder(self._record_dir, self.sr)
+        self.events, self.playout = self.recorder.events, self.recorder.bot_playout
+        self.events.add(self.now_ms(), "bot", "simulator_start", server_t_ms=hello.server_t_ms,
+                        provider=self.provider, codec=self.codec, sample_rate=self.sr)
         self._rx = asyncio.create_task(self._receive())
         return self
+
+    async def _handshake(self) -> protocol.Msg:
+        async def wait() -> protocol.Msg:
+            async for raw in self._ws:
+                m = protocol.parse_downlink(raw)
+                if m.kind == "simulator_start":
+                    return m
+            raise HandshakeError("connection closed before simulator_start")
+
+        try:
+            hello = await asyncio.wait_for(wait(), self.handshake_timeout)
+        except asyncio.TimeoutError as e:
+            raise HandshakeError(
+                f"no simulator_start within {self.handshake_timeout:.1f}s; is {self.url} a "
+                "simulator endpoint?") from e
+        if self.expect_codec and hello.codec != self.expect_codec:
+            raise HandshakeError(
+                f"codec mismatch: expected {self.expect_codec}, server announced {hello.codec}")
+        if self.expect_sample_rate and hello.sample_rate != self.expect_sample_rate:
+            raise HandshakeError(f"sample rate mismatch: expected {self.expect_sample_rate}, "
+                                 f"server announced {hello.sample_rate}")
+        return hello
 
     async def __aexit__(self, *exc):
         try:
@@ -58,7 +114,9 @@ class Session:
                 await self._rx
             except (asyncio.CancelledError, Exception):
                 pass
-        self.recorder.finalize(self.now_ms(), {"url": self.url, "call_sid": self.call_sid})
+        self.recorder.finalize(self.now_ms(), {
+            "url": self.url, "call_sid": self.call_sid, "provider": self.provider,
+            "codec": self.codec, "dropped_frames": self.dropped_frames})
 
     async def _receive(self):
         try:
@@ -66,6 +124,12 @@ class Session:
                 t = self.now_ms()
                 m = protocol.parse_downlink(raw)
                 if m.kind == "audio":
+                    if m.sample_rate != self.sr or m.codec != self.codec:
+                        # wire format changed mid-call: never feed mismatched audio to the analysis
+                        self.dropped_frames += 1
+                        self.events.add(t, "testbot", "wire_format_mismatch",
+                                        codec=m.codec, sample_rate=m.sample_rate)
+                        continue
                     self.recorder.bot_audio(t, m.pcm)
                 elif m.kind == "clear":
                     self.recorder.clear(t)
@@ -75,9 +139,6 @@ class Session:
                     self.events.add(t, "bot", "transcript", role=m.role, content=m.content)
                 elif m.kind == "bot_event":
                     self.events.add(t, "bot", m.name, server_t_ms=m.t_ms)
-                elif m.kind == "test_start":
-                    self.test_start_received = True
-                    self.events.add(t, "bot", "test_start", server_t_ms=m.server_t_ms)
         except asyncio.CancelledError:
             raise
         except Exception as e:  # connection dropped etc.; surfaced via .error
@@ -94,7 +155,9 @@ class Session:
             await asyncio.sleep(poll)
 
     async def send_audio(self, pcm: bytes, label: str = "") -> float:
-        """Send audio paced in real time. Returns the start timestamp (ms)."""
+        """Send PCM (at ``self.sr``) paced in real time. Returns the start timestamp (ms)."""
+        if len(pcm) % 2:
+            raise ValueError("L16 PCM must have an even number of bytes")
         start = self.now_ms()
         self.events.add(start, "testbot", "testbot_audio_start", label=label)
         for i, c in enumerate(audio.chunk(pcm, self.sr, 20)):
@@ -102,7 +165,7 @@ class Session:
             if wait > 0:
                 await asyncio.sleep(wait)
             t = self.now_ms()
-            await self._ws.send(protocol.media_msg(c, self.sr))
+            await self._ws.send(protocol.media_msg(c, codec=self.codec, sample_rate=self.sr))
             self.recorder.testbot_audio(t, c)
         wait = (start + audio.pcm_ms(pcm, self.sr) - self.now_ms()) / 1000
         if wait > 0:

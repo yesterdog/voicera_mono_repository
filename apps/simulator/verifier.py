@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 from typing import List, Optional
 
 from .events import EventLog
-from .playout import Playout
+from .playout import DEFAULT_MERGE_GAP_MS, Playout
 
 BOT_SIGNALS = ("clear_received", "interruption")
 
@@ -44,7 +44,7 @@ def verify_barge_in(fire_ms: float, playout: Playout, events: EventLog, *,
                     next_reply_ok: Optional[bool], max_stop_ms: Optional[float] = None,
                     stop_window_ms: float = 2000, require_content: bool = True,
                     expect_blocked: bool = False, observed_until_ms: Optional[float] = None,
-                    merge_gap_ms: float = 100) -> BargeInResult:
+                    merge_gap_ms: float = DEFAULT_MERGE_GAP_MS) -> BargeInResult:
     names = ["speaking_at_fire", "audio_stopped", "bot_signal", "content_addressed"]
     checks = [Check(n, None, "not evaluated") for n in names]
 
@@ -58,7 +58,7 @@ def verify_barge_in(fire_ms: float, playout: Playout, events: EventLog, *,
     if not speaking:
         return done("invalid", "not_speaking")
 
-    latency = run_end - fire_ms
+    latency = max(0.0, run_end - fire_ms)
     still_playing = observed_until_ms is not None and run_end >= observed_until_ms - 50
     stopped = latency <= stop_window_ms and not still_playing
     checks[1] = Check(names[1], stopped,
@@ -90,7 +90,7 @@ def verify_barge_in(fire_ms: float, playout: Playout, events: EventLog, *,
 
 
 def verify_backchannel(fire_ms: float, playout: Playout, events: EventLog, *,
-                       hold_ms: float = 1500, merge_gap_ms: float = 100) -> BargeInResult:
+                       hold_ms: float = 1500, merge_gap_ms: float = DEFAULT_MERGE_GAP_MS) -> BargeInResult:
     """Negative control: a short 'hmm' must NOT make the bot stop."""
     checks = [Check("speaking_at_fire", None), Check("not_interrupted", None)]
     if playout.run_end_ms(fire_ms, merge_gap_ms) is None:

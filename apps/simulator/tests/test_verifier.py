@@ -169,3 +169,23 @@ def test_fast_follow_up_reply_is_not_merged_into_interrupted_speech():
     log = log_with((1100, "clear_received"))
     r = verify_barge_in(1000, p, log, next_reply_ok=True, observed_until_ms=2000)
     assert r.status == "pass" and r.stop_latency_ms == 100
+
+
+def test_fire_within_arrival_jitter_of_the_end_still_counts_as_speaking():
+    # bot's last audible block ended at 1100; the testbot fires 30 ms later (jitter)
+    p = bot_talking(total_ms=1100)
+    r = verify_barge_in(1130, p, EventLog(), next_reply_ok=True)
+    assert r.failure_reason == "no_bot_signal"   # judged on evidence, not called invalid
+    assert r.checks[0].passed is True
+
+
+def test_fire_well_after_the_bot_finished_is_still_invalid():
+    p = bot_talking(total_ms=1100)
+    assert verify_barge_in(1300, p, EventLog(), next_reply_ok=True).status == "invalid"
+
+
+def test_stop_latency_is_never_negative():
+    p = bot_talking(clear_at=1100)
+    log = log_with((1100, "clear_received"))
+    r = verify_barge_in(1120, p, log, next_reply_ok=True)   # bot already cut 20 ms earlier
+    assert r.stop_latency_ms == 0

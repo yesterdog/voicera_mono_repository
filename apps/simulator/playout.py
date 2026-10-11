@@ -11,6 +11,13 @@ import numpy as np
 from . import audio
 
 BLOCK_MS = 10
+# Silence shorter than this does not end a speech run. The ONE definition used both to
+# time a barge-in (current_run_ms) and to verify it (run_end_ms, verifier).
+DEFAULT_MERGE_GAP_MS = 100
+# Audio arrives in ~20 ms packets, so "now" often lands just past the last received
+# block of a bot that is still talking. Two packets of slack: that is arrival jitter,
+# not silence.
+JITTER_TOLERANCE_MS = 40
 
 
 class _Seg:
@@ -60,7 +67,7 @@ class Playout:
                     out.append((a, a + audio.pcm_ms(blk, self.sr)))
         return out
 
-    def speech_intervals(self, merge_gap_ms: float = 200) -> List[Tuple[float, float]]:
+    def speech_intervals(self, merge_gap_ms: float = DEFAULT_MERGE_GAP_MS) -> List[Tuple[float, float]]:
         merged: List[List[float]] = []
         for a, b in sorted(self._audible_blocks()):
             if merged and a - merged[-1][1] <= merge_gap_ms:
@@ -76,17 +83,19 @@ class Playout:
         blocks = self._audible_blocks()
         return max(b for _, b in blocks) if blocks else None
 
-    def run_end_ms(self, t_ms: float, merge_gap_ms: float = 200) -> Optional[float]:
+    def _run_containing(self, t_ms: float, merge_gap_ms: float) -> Optional[Tuple[float, float]]:
         for a, b in self.speech_intervals(merge_gap_ms):
-            if a <= t_ms < b:
-                return b
+            if a <= t_ms < b + JITTER_TOLERANCE_MS:
+                return a, b
         return None
 
-    def current_run_ms(self, t_ms: float, merge_gap_ms: float = 200) -> float:
-        for a, b in self.speech_intervals(merge_gap_ms):
-            if a <= t_ms < b:
-                return t_ms - a
-        return 0.0
+    def run_end_ms(self, t_ms: float, merge_gap_ms: float = DEFAULT_MERGE_GAP_MS) -> Optional[float]:
+        run = self._run_containing(t_ms, merge_gap_ms)
+        return run[1] if run else None
+
+    def current_run_ms(self, t_ms: float, merge_gap_ms: float = DEFAULT_MERGE_GAP_MS) -> float:
+        run = self._run_containing(t_ms, merge_gap_ms)
+        return t_ms - run[0] if run else 0.0
 
     def render(self, total_ms: float) -> bytes:
         n = int(self.sr * total_ms / 1000)

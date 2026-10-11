@@ -91,3 +91,31 @@ def test_render_places_audio_at_correct_offset():
     assert np.abs(arr[: SR * 400 // 1000]).max() == 0
     assert np.abs(arr[SR * 500 // 1000 : SR * 600 // 1000]).max() > 1000
     assert np.abs(arr[SR * 650 // 1000 :]).max() == 0
+
+
+def test_one_run_definition_shared_by_session_clock_and_verifier():
+    """`current_run_ms` (used to time a barge-in) and `run_end_ms` (used to verify
+    it) must agree on what one continuous speech run is, or a barge-in can be
+    timed against a run the verifier then refuses to recognise."""
+    p = Playout(SR)
+    p.on_audio(0, F(200))
+    p.on_audio(350, F(200))  # 150 ms of silence in between
+    assert p.current_run_ms(400) == 50     # a new run began at 350
+    assert p.run_end_ms(400) == 550
+    q = Playout(SR)
+    q.on_audio(0, F(200))
+    q.on_audio(260, F(200))  # 60 ms gap: still one run for both
+    assert q.current_run_ms(300) == 300
+    assert q.run_end_ms(300) == 460
+
+
+def test_arrival_jitter_does_not_read_as_silence():
+    """Real-time audio arrives in 20 ms packets, so 'now' regularly lands just
+    after the last received block. That must still count as speaking."""
+    p = Playout(SR)
+    p.on_audio(0, F(200))
+    assert p.run_end_ms(200) == 200      # exactly at the end
+    assert p.run_end_ms(230) == 200      # 30 ms late: jitter, still the same run
+    assert p.current_run_ms(230) == 230
+    assert p.run_end_ms(260) is None     # beyond two packets: really silent
+    assert p.current_run_ms(260) == 0
