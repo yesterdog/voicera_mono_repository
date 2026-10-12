@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from app.config import settings
-from app.services import agent_service, auth_service, simulator_service
+from app.services import agent_service, auth_service, simulator_live, simulator_service
 from app.services.agent_service import AgentNotFoundError
 from app.services.simulator_service import SimulatorRunNotFoundError
 from app.storage.minio_client import MinIOStorage
@@ -58,7 +58,13 @@ async def run_simulation(ctx: dict[str, Any], org_id: str, run_id: str) -> None:
         return
 
     simulator_service.mark_running(org_id, run_id)
+    redis = ctx.get("redis")
+    steered = run.get("kind") == "steered"
     try:
+        if steered and redis is None:
+            _fail(org_id, run_id, "The live channel is unavailable, so this call cannot be steered.")
+            return
+        channel = simulator_live.RedisChannel(redis, run_id) if steered else None
         try:
             agent_service.get_agent(org_id, run["agent_id"])
         except AgentNotFoundError:
@@ -80,7 +86,7 @@ async def run_simulation(ctx: dict[str, Any], org_id: str, run_id: str) -> None:
                     url=simulator_url(settings.SIMULATOR_RUNTIME_URL, org_id, run["agent_id"]),
                     preset_id=run["preset_id"], language=run["language"], out_dir=Path(tmp),
                     token=settings.SIMULATOR_TOKEN or None, call_sid=run_id),
-                synth,
+                synth, channel=channel,
             )
             storage = MinIOStorage()
             try:
@@ -94,3 +100,9 @@ async def run_simulation(ctx: dict[str, Any], org_id: str, run_id: str) -> None:
     except Exception:
         logger.exception("Simulator run %s failed unexpectedly", run_id)
         _fail(org_id, run_id, _UNEXPECTED)
+    finally:
+        if steered and redis is not None:
+            try:
+                await simulator_live.clear(redis, run_id)
+            except Exception:
+                logger.warning("Could not clear live data for simulator run %s", run_id, exc_info=True)

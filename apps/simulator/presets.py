@@ -22,7 +22,7 @@ class Preset:
     id: str
     label: str
     description: str
-    kind: str                     # "barge_in" | "backchannel": selects the verdict
+    kind: str                     # "barge_in" | "backchannel" | "steered": selects the verdict
     utterances: Dict[str, str]    # language -> what the caller says
     trigger_after_ms: int         # caller speaks once the agent has talked this long
 
@@ -55,6 +55,18 @@ _PRESETS: Tuple[Preset, ...] = (
         kind="backchannel",
         utterances={"hi": "हाँ।", "mr": "हो."},
         trigger_after_ms=2500,
+    ),
+    Preset(
+        id="steered",
+        label="Assisted (you steer the caller)",
+        description="You decide what the caller says and when to interrupt, while the call is live. "
+                    "The last interruption you make is verified like an automatic barge-in.",
+        kind="steered",
+        utterances={
+            "hi": "रुकिए, मुझे कुछ पूछना है।",
+            "mr": "थांबा, मला काहीतरी विचारायचं आहे.",
+        },
+        trigger_after_ms=0,
     ),
 )
 

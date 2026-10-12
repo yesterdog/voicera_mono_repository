@@ -50,6 +50,8 @@ class SimulatorRunDetail(SimulatorRunSummary):
     waveform: Optional[dict[str, Any]] = None
     caller: Optional[dict[str, Any]] = None
     audio_tracks: list[str] = Field(default_factory=list)
+    injections: list[dict[str, Any]] = Field(default_factory=list)
+    ended_reason: Optional[str] = None
 
 
 class SimulatorRunList(BaseModel):
@@ -70,3 +72,16 @@ class SimulatorCreators(BaseModel):
 
 class SimulatorPresets(BaseModel):
     presets: list[dict[str, Any]]
+
+
+class SimulatorCommand(BaseModel):
+    """What a person asks the simulated caller to do during a steered call."""
+
+    type: str
+    text: Optional[str] = None
+
+
+class SimulatorLive(BaseModel):
+    status: str
+    events: list[dict[str, Any]]
+    next: int

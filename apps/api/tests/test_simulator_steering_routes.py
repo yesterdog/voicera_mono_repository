@@ -1,0 +1,163 @@
+"""Steering a running simulator call over HTTP: send commands, read live events."""
+from __future__ import annotations
+
+import asyncio
+from unittest.mock import patch
+
+import pytest
+
+from app.routers import simulator as router_mod
+from app.services import simulator_live as live
+from app.services import simulator_service as svc
+from tests.fake_redis import FakeRedis
+from tests.test_simulator_routes import ORG, Env, user
+
+
+class SteerEnv(Env):
+    def __init__(self, acting=None) -> None:
+        super().__init__(acting)
+        self.redis = FakeRedis()
+
+        async def get_redis():
+            return self.redis
+        self.patches.append(patch.object(router_mod, "get_arq_redis", get_redis))
+
+    def steered(self, by="admin@x.com", status="running", org=ORG, **fields):
+        run = svc.create_run(org, by, agent_id="ag1", agent_name="Grievance Intake",
+                             preset_id="steered", language="hi")
+        self.db["SimulatorRuns"].update_one({"run_id": run["run_id"]}, {"$set": {"status": status, **fields}})
+        return run
+
+    def send(self, run_id, body):
+        return self.client.post(f"/api/v1/simulator/runs/{run_id}/commands", json=body)
+
+    def live(self, run_id, after=0):
+        return self.client.get(f"/api/v1/simulator/runs/{run_id}/live", params={"after": after})
+
+
+def steer_env(role="admin", email="admin@x.com", org=ORG):
+    return SteerEnv(user(email, role, org))
+
+
+def pending(env, run_id):
+    return [__import__("json").loads(x) for x in env.redis.lists.get(live.commands_key(run_id), [])]
+
+
+# ---------------- sending commands ----------------
+def test_the_creator_can_send_commands_to_their_running_call():
+    with steer_env("member", "me@x.com") as env:
+        run = env.steered(by="me@x.com")
+        for body in ({"type": "say", "text": "आपका नाम?"}, {"type": "interrupt"}, {"type": "finish"}):
+            assert env.send(run["run_id"], body).status_code == 202
+        assert pending(env, run["run_id"]) == [
+            {"type": "say", "text": "आपका नाम?"}, {"type": "interrupt"}, {"type": "finish"}]
+
+
+def test_an_admin_can_steer_someone_elses_call():
+    with steer_env("admin", "boss@x.com") as env:
+        run = env.steered(by="me@x.com")
+        assert env.send(run["run_id"], {"type": "interrupt"}).status_code == 202
+
+
+def test_a_member_cannot_steer_someone_elses_call():
+    with steer_env("member", "other@x.com") as env:
+        run = env.steered(by="me@x.com")
+        res = env.send(run["run_id"], {"type": "interrupt"})
+        assert res.status_code == 403 and pending(env, run["run_id"]) == []
+
+
+def test_another_organisations_call_does_not_exist():
+    with steer_env("admin", "a@x.com", org="org2") as env:
+        run = env.steered(by="a@x.com", org=ORG)
+        assert env.send(run["run_id"], {"type": "interrupt"}).status_code == 404
+
+
+@pytest.mark.parametrize("status", ["queued", "completed", "failed"])
+def test_only_a_running_call_takes_commands(status):
+    with steer_env() as env:
+        run = env.steered(status=status)
+        res = env.send(run["run_id"], {"type": "interrupt"})
+        assert res.status_code == 409 and "running" in res.json()["detail"]
+
+
+def test_an_automatic_run_cannot_be_steered():
+    with steer_env() as env:
+        run = env.seed(status="running")
+        res = env.send(run["run_id"], {"type": "interrupt"})
+        assert res.status_code == 409 and "steer" in res.json()["detail"]
+
+
+@pytest.mark.parametrize("body", [
+    {"type": "dance"}, {"type": "say"}, {"type": "say", "text": "  "}, {"type": "say", "text": "x" * 301}, {},
+])
+def test_invalid_commands_are_422(body):
+    with steer_env() as env:
+        run = env.steered()
+        assert env.send(run["run_id"], body).status_code == 422
+        assert pending(env, run["run_id"]) == []
+
+
+def test_a_flood_of_commands_is_429():
+    with steer_env() as env:
+        run = env.steered()
+        codes = [env.send(run["run_id"], {"type": "interrupt"}).status_code
+                 for _ in range(live.MAX_PENDING_COMMANDS + 1)]
+        assert codes[-1] == 429 and set(codes[:-1]) == {202}
+
+
+def test_a_queue_outage_is_503_not_a_crash():
+    with steer_env() as env:
+        run = env.steered()
+
+        async def broken():
+            raise ConnectionError("redis down")
+        with patch.object(router_mod, "get_arq_redis", broken):
+            assert env.send(run["run_id"], {"type": "interrupt"}).status_code == 503
+
+
+# ---------------- live events ----------------
+def test_live_events_are_read_with_a_cursor_and_the_run_status():
+    with steer_env("member", "viewer@x.com") as env:
+        run = env.steered(by="someone@x.com")
+        asyncio.run(live.RedisChannel(env.redis, run["run_id"]).publish({"type": "started"}))
+        asyncio.run(live.RedisChannel(env.redis, run["run_id"]).publish({"type": "event", "name": "e"}))
+        body = env.live(run["run_id"]).json()
+        assert body["status"] == "running" and body["next"] == 2
+        assert [e["type"] for e in body["events"]] == ["started", "event"]
+        body = env.live(run["run_id"], after=2).json()
+        assert body["events"] == [] and body["next"] == 2
+
+
+def test_live_events_are_scoped_to_the_organisation():
+    with steer_env("admin", "a@x.com", org="org2") as env:
+        run = env.steered(org=ORG)
+        assert env.live(run["run_id"]).status_code == 404
+
+
+def test_a_finished_call_reports_its_status_and_no_stale_events():
+    with steer_env() as env:
+        run = env.steered(status="completed")
+        body = env.live(run["run_id"]).json()
+        assert body == {"status": "completed", "events": [], "next": 0}
+
+
+def test_a_negative_cursor_is_422():
+    with steer_env() as env:
+        run = env.steered()
+        assert env.live(run["run_id"], after=-1).status_code == 422
+
+
+# ---------------- what the finished run shows ----------------
+def test_the_run_detail_carries_what_the_person_did():
+    with steer_env() as env:
+        inj = [{"kind": "say", "text": "जी", "t_ms": 1200.0, "agent_speaking": False}]
+        run = env.steered(status="completed", injections=inj, ended_reason="finished")
+        body = env.client.get(f"/api/v1/simulator/runs/{run['run_id']}").json()
+        assert body["injections"] == inj and body["ended_reason"] == "finished"
+
+
+def test_an_automatic_run_has_no_injections():
+    with steer_env() as env:
+        run = env.seed(status="completed")
+        body = env.client.get(f"/api/v1/simulator/runs/{run['run_id']}").json()
+        assert body["injections"] == [] and body["ended_reason"] is None

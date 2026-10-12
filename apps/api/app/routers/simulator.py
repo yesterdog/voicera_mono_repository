@@ -15,21 +15,24 @@ from fastapi.responses import StreamingResponse
 
 from app.auth import get_current_user
 from app.models.simulator import (
+    SimulatorCommand,
     SimulatorCreators,
+    SimulatorLive,
     SimulatorPresets,
     SimulatorRunCreate,
     SimulatorRunDetail,
     SimulatorRunList,
     SimulatorRunSummary,
 )
-from app.services import agent_service, simulator_service
+from app.services import agent_service, simulator_live, simulator_service
 from app.services.agent_service import AgentNotFoundError
 from app.services.simulator_service import SimulatorRunNotFoundError
 from app.storage.minio_client import MinIOStorage
 from app.storage.minio_stream import stream_minio_object
-from app.tasks.arq import enqueue_job
+from app.tasks.arq import enqueue_job, get_arq_redis
 from app.tasks.function_names import FunctionNames
 from apps.simulator import presets as presets_mod
+from apps.simulator.channel import validate_command
 
 logger = logging.getLogger(__name__)
 
@@ -142,7 +145,68 @@ async def get_run(run_id: str, current_user: dict[str, Any] = Depends(get_curren
         "events": doc.get("events") or [],
         "transcripts": doc.get("transcripts") or [],
         "audio_tracks": sorted(t for t in keys if t in ("bot", "testbot", "mixed")),
+        "injections": doc.get("injections") or [],
+        "ended_reason": doc.get("ended_reason"),
     }
+
+
+def _redis_unavailable(exc: Exception) -> HTTPException:
+    logger.exception("Simulator live channel unavailable")
+    return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "The live channel is unavailable")
+
+
+@router.post("/runs/{run_id}/commands", status_code=status.HTTP_202_ACCEPTED)
+async def send_command(
+    run_id: str,
+    body: SimulatorCommand,
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, str]:
+    """Tell the simulated caller of a running, steered call what to do (the creator or an admin)."""
+    org_id = _require_org(current_user)
+    try:
+        doc = simulator_service.get_run(org_id, run_id)
+    except SimulatorRunNotFoundError as exc:
+        raise _not_found(exc) from exc
+    if not simulator_service.can_manage(current_user, doc):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the creator or an admin can steer this call")
+    if doc.get("kind") != "steered":
+        raise HTTPException(status.HTTP_409_CONFLICT, "This run is automatic: only assisted runs can be steered")
+    if doc.get("status") != "running":
+        raise HTTPException(status.HTTP_409_CONFLICT, "The call is not running, so it cannot take commands")
+    command = body.model_dump(exclude_none=True)
+    problem = validate_command(command)
+    if problem:
+        raise HTTPException(422, problem)
+    try:
+        redis = await get_arq_redis()
+        await simulator_live.push_command(redis, run_id, command)
+    except simulator_live.TooManyPending as exc:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, str(exc)) from exc
+    except Exception as exc:
+        raise _redis_unavailable(exc) from exc
+    return {"status": "accepted"}
+
+
+@router.get("/runs/{run_id}/live", response_model=SimulatorLive)
+async def get_live(
+    run_id: str,
+    after: int = Query(0, ge=0, description="Position of the first live event wanted"),
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """What is happening on a call right now: events from ``after`` on, plus the run's status."""
+    org_id = _require_org(current_user)
+    try:
+        doc = simulator_service.get_run(org_id, run_id)
+    except SimulatorRunNotFoundError as exc:
+        raise _not_found(exc) from exc
+    if doc.get("status") not in ("queued", "running"):
+        return {"status": doc.get("status"), "events": [], "next": after}
+    try:
+        redis = await get_arq_redis()
+        events, nxt = await simulator_live.read_live(redis, run_id, after)
+    except Exception as exc:
+        raise _redis_unavailable(exc) from exc
+    return {"status": doc.get("status"), "events": events, "next": nxt}
 
 
 @router.get("/runs/{run_id}/audio/{track}")

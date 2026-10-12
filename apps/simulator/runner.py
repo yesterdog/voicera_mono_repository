@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from . import audio, waveform
+from .channel import CommandChannel, validate_command
 from .presets import priming_line, resolve
 from .session import HandshakeError, Session
 from .verifier import verify_backchannel, verify_barge_in
@@ -28,7 +29,7 @@ _ARTIFACTS = ("bot.wav", "testbot.wav", "mixed.wav", "events.jsonl")
 _TIMELINE_EVENTS = frozenset({
     "simulator_start", "bot_started_speaking", "bot_stopped_speaking", "tts_started", "tts_stopped",
     "user_started_speaking", "user_stopped_speaking", "user_transcript", "interruption",
-    "clear_received", "barge_in_fired", "testbot_audio_start", "testbot_audio_end",
+    "clear_received", "barge_in_fired", "testbot_audio_start", "testbot_audio_end", "human_say",
 })
 
 
@@ -46,6 +47,9 @@ class RunRequest:
     reply_wait_s: float = 8.0
     followup_grace_s: float = 1.5    # a greeting may be followed straight away by a question
     prime_timeout_s: float = 20.0    # how long the agent gets to answer the priming line
+    idle_timeout_s: float = 120.0    # steered: end the call if nobody sends a command for this long
+    max_duration_s: float = 600.0    # steered: hard limit on the call
+    command_poll_s: float = 0.25     # steered: how often live events are published
     stop_window_ms: float = 6000.0
     bins: int = 600
 
@@ -80,21 +84,23 @@ def _failed(doc: Dict[str, Any], message: str) -> None:
     doc["error"] = message
 
 
+def _row(e) -> Dict[str, Any]:
+    row: Dict[str, Any] = {"t_ms": _r(e.t_ms), "source": e.source, "name": e.name}
+    for key in ("text", "label"):
+        if e.data.get(key):
+            row[key] = e.data[key]
+    return row
+
+
 def _timeline(session: Session) -> List[Dict[str, Any]]:
-    out: List[Dict[str, Any]] = []
-    for e in session.events.events:
-        if e.name not in _TIMELINE_EVENTS:
-            continue
-        row: Dict[str, Any] = {"t_ms": _r(e.t_ms), "source": e.source, "name": e.name}
-        for key in ("text", "label"):
-            if e.data.get(key):
-                row[key] = e.data[key]
-        out.append(row)
-    return out[:400]
+    return [_row(e) for e in session.events.events if e.name in _TIMELINE_EVENTS][:400]
 
 
-async def execute_run(req: RunRequest, synth: SynthFn) -> RunResult:
+async def execute_run(req: RunRequest, synth: SynthFn,
+                      channel: Optional[CommandChannel] = None) -> RunResult:
     preset, text = resolve(req.preset_id, req.language)   # raises before any connection
+    if preset.kind == "steered" and channel is None:
+        raise ValueError("a steered run needs a command channel")
     trigger = req.trigger_after_ms if req.trigger_after_ms is not None else preset.trigger_after_ms
     doc: Dict[str, Any] = {
         "status": "failed", "error": None, "provider": None, "codec": None, "sample_rate": None,
@@ -102,12 +108,17 @@ async def execute_run(req: RunRequest, synth: SynthFn) -> RunResult:
         "caller": {"text": text, "language": req.language, "fire_ms": None, "end_ms": None,
                    "primed": False},
     }
+    if preset.kind == "steered":
+        doc.update(injections=[], ended_reason=None)
     req.out_dir.mkdir(parents=True, exist_ok=True)
     try:
         async with Session(req.url, req.call_sid, req.call_sid, record_dir=req.out_dir,
                            token=req.token, handshake_timeout=10.0) as s:
             doc.update(provider=s.provider, codec=s.codec, sample_rate=s.sr)
-            await _drive(req, preset, text, trigger, synth, s, doc)
+            if preset.kind == "steered":
+                await _steer(req, text, synth, s, doc, channel)
+            else:
+                await _drive(req, preset, text, trigger, synth, s, doc)
     except (ConnectionError, OSError) as exc:
         if doc["error"] is None:
             _failed(doc, describe_connection_error(exc))
@@ -132,27 +143,37 @@ async def _drive(req: RunRequest, preset, text: str, trigger: int, synth: SynthF
     end = s.now_ms()
     doc["caller"].update(fire_ms=_r(fire), end_ms=_r(end))
 
-    sig = None
     if preset.kind == "barge_in":
-        sig = await _await_reaction(s, fire, req.reaction_timeout_s)
-        if sig is not None:
-            reply = await _await_reply(s, sig.t_ms, req.reply_wait_s)
-            if reply is not None:
-                await _await_reply_end(s, reply.t_ms, req.reply_wait_s)
+        await _conclude_barge_in(req, s, doc, fire, end, pcm, speech_before)
     else:
         await asyncio.sleep(BACKCHANNEL_HOLD_S)
-
-    duration = s.now_ms()
-    if preset.kind == "barge_in":
-        verdict = verify_barge_in(
-            fire, s.playout, s.events, next_reply_ok=None, require_content=False,
-            stop_window_ms=req.stop_window_ms, observed_until_ms=duration)
-    else:
+        duration = s.now_ms()
         verdict = verify_backchannel(fire, s.playout, s.events, hold_ms=BACKCHANNEL_HOLD_S * 1000)
+        _record(req, s, doc, duration, verdict, _metrics(s, verdict, None, fire, end, pcm,
+                                                        speech_before, duration))
 
+
+async def _conclude_barge_in(req: RunRequest, s: Session, doc: Dict[str, Any], fire: float,
+                             end: float, pcm: bytes, speech_before: float) -> None:
+    """Watch how the agent reacts to the interruption fired at ``fire`` and record the verdict."""
+    sig = await _await_reaction(s, fire, req.reaction_timeout_s)
+    if sig is not None:
+        reply = await _await_reply(s, sig.t_ms, req.reply_wait_s)
+        if reply is not None:
+            await _await_reply_end(s, reply.t_ms, req.reply_wait_s)
+    duration = s.now_ms()
+    verdict = verify_barge_in(
+        fire, s.playout, s.events, next_reply_ok=None, require_content=False,
+        stop_window_ms=req.stop_window_ms, observed_until_ms=duration)
+    _record(req, s, doc, duration, verdict,
+            _metrics(s, verdict, sig, fire, end, pcm, speech_before, duration))
+
+
+def _metrics(s: Session, verdict, sig, fire: float, end: float, pcm: bytes, speech_before: float,
+             duration: float) -> Dict[str, Any]:
     reply = s.events.first("bot_started_speaking", after_ms=(sig.t_ms + 1) if sig else duration + 1,
                            source="bot")
-    doc["metrics"] = {
+    return {
         "stop_latency_ms": _r(verdict.stop_latency_ms),
         "signal_latency_ms": _r(verdict.signal_latency_ms),
         "reply_started": reply is not None,
@@ -163,7 +184,12 @@ async def _drive(req: RunRequest, preset, text: str, trigger: int, synth: SynthF
                            for e in s.events.events if e.source == "bot"),
         "duration_ms": _r(duration),
     }
-    doc["verdict"] = verdict.to_dict()
+
+
+def _record(req: RunRequest, s: Session, doc: Dict[str, Any], duration: float, verdict,
+            metrics: Dict[str, Any]) -> None:
+    doc["metrics"] = metrics
+    doc["verdict"] = verdict.to_dict() if hasattr(verdict, "to_dict") else verdict
     doc["events"] = _timeline(s)
     doc["transcripts"] = [{"t_ms": _r(t), "role": role, "content": content}
                           for t, role, content in s.transcripts]
@@ -175,6 +201,102 @@ async def _drive(req: RunRequest, preset, text: str, trigger: int, synth: SynthF
         "testbot": waveform.peaks(caller_pcm, s.sr, req.bins),
     }
     doc["status"] = "completed"
+
+
+# ---- steered runs -------------------------------------------------------------
+
+_NO_INTERRUPTION = {
+    "status": "unverified", "verified": False, "failure_reason": "no_interruption",
+    "stop_latency_ms": None, "signal_latency_ms": None,
+    "checks": [{"name": "interruption_made", "passed": None,
+                "detail": "The caller never interrupted the agent, so there is nothing to verify."}],
+}
+
+
+class _LivePublisher:
+    """Publishes each session event and transcript once, as it appears."""
+
+    def __init__(self, channel: CommandChannel, s: Session) -> None:
+        self.channel, self.s = channel, s
+        self._events: set = set()
+        self._transcripts = 0
+
+    async def flush(self) -> None:
+        for e in list(self.s.events.events):
+            if e.name in _TIMELINE_EVENTS and id(e) not in self._events:
+                self._events.add(id(e))
+                await self.channel.publish({"type": "event", **_row(e)})
+        while self._transcripts < len(self.s.transcripts):
+            t, role, content = self.s.transcripts[self._transcripts]
+            self._transcripts += 1
+            await self.channel.publish({"type": "transcript", "t_ms": _r(t), "role": role,
+                                        "content": content})
+
+
+async def _steer(req: RunRequest, interrupt_line: str, synth: SynthFn, s: Session,
+                 doc: Dict[str, Any], channel: CommandChannel) -> None:
+    live = _LivePublisher(channel, s)
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    last_command = began
+    last_interrupt = None   # (fire, end, pcm, speech_before)
+    reason = None
+    await channel.publish({"type": "started", "language": req.language})
+
+    while reason is None:
+        await live.flush()
+        now = loop.time()
+        if s.close_info is not None:
+            reason = "hung_up"
+        elif now - began >= req.max_duration_s:
+            reason = "max_duration"
+        elif now - last_command >= req.idle_timeout_s:
+            reason = "idle"
+        if reason:
+            break
+        command = await channel.next_command(req.command_poll_s)
+        if command is None:
+            continue
+        last_command = loop.time()
+        problem = validate_command(command)
+        if problem:
+            await channel.publish({"type": "rejected", "reason": problem})
+            continue
+        if command["type"] == "finish":
+            reason = "finished"
+            break
+        interrupting = command["type"] == "interrupt"
+        text = interrupt_line if interrupting else command["text"].strip()
+        try:
+            pcm = await synth(text, req.language, s.sr)
+        except Exception as exc:
+            await channel.publish({"type": "rejected",
+                                   "reason": str(exc) or "The caller's speech could not be synthesised."})
+            continue
+        speaking = s.bot_speech_ms() > 0
+        speech_before = s.bot_speech_ms()
+        fire = await s.send_audio(pcm, label=command["type"])
+        end = s.now_ms()
+        if interrupting:
+            s.events.add(fire, "testbot", "barge_in_fired")
+            last_interrupt = (fire, end, pcm, speech_before)
+            doc["caller"].update(fire_ms=_r(fire), end_ms=_r(end))
+        else:
+            s.events.add(fire, "testbot", "human_say", text=text)
+        injection = {"kind": command["type"], "text": text, "t_ms": _r(fire), "agent_speaking": speaking}
+        doc["injections"].append(injection)
+        await channel.publish({"type": "injected", **injection})
+
+    doc["ended_reason"] = reason
+    if last_interrupt is not None:
+        fire, end, pcm, speech_before = last_interrupt
+        await _conclude_barge_in(req, s, doc, fire, end, pcm, speech_before)
+    else:
+        duration = s.now_ms()
+        _record(req, s, doc, duration, dict(_NO_INTERRUPTION),
+                {"interrupted": False, "duration_ms": _r(duration)})
+    await live.flush()
+    await channel.publish({"type": "ended", "reason": reason})
 
 
 def _agent_stopped(s: Session) -> bool:

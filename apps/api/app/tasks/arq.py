@@ -29,8 +29,9 @@ class WorkerSettings:
     functions = [
         sync_campaign_source,
         process_campaign_batch,
-        # A run waits for the greeting, speaks, and waits for the reply: allow for slow providers.
-        func(run_simulation, name=FunctionNames.RUN_SIMULATION.value, timeout=240),
+        # An automatic run takes under a minute; a steered call lasts as long as its person keeps it
+        # open (at most RunRequest.max_duration_s = 600 s), plus the verdict and the upload.
+        func(run_simulation, name=FunctionNames.RUN_SIMULATION.value, timeout=900),
     ]
     redis_settings = REDIS_SETTINGS
     max_jobs = 10

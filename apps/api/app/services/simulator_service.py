@@ -104,6 +104,8 @@ def create_run(
         "codec": None,
         "sample_rate": None,
         "artifacts": None,
+        "injections": [],
+        "ended_reason": None,
     }
     get_database()[COLLECTION].insert_one(dict(doc))
     logger.info("Simulator run created run_id=%s org=%s agent=%s by=%s", doc["run_id"], org_id, agent_id, created_by)
@@ -200,6 +202,8 @@ def complete_run(
             "transcripts": result.get("transcripts") or [],
             "waveform": result.get("waveform"),
             "caller": result.get("caller"),
+            "injections": result.get("injections") or [],
+            "ended_reason": result.get("ended_reason"),
             "artifacts": artifacts,
             "finished_at": now_iso(),
         },

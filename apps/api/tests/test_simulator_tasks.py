@@ -14,7 +14,9 @@ from app.tasks import simulator_tasks as tasks
 from app.tasks.arq import WorkerSettings
 from app.tasks.function_names import FunctionNames
 from apps.simulator.runner import RunResult
+from app.services import simulator_live as live
 from tests.fake_mongo import FakeDatabase
+from tests.fake_redis import FakeRedis
 
 ORG = "org1"
 DONE_DOC = {
@@ -26,7 +28,7 @@ DONE_DOC = {
 
 
 class Env:
-    def __init__(self, tmp_path: Path, *, key: str | None = "sk_sarvam", agent=True) -> None:
+    def __init__(self, tmp_path: Path, *, key: str | None = "sk_sarvam", agent=True, preset="barge_in") -> None:
         self.db = FakeDatabase()
         self.tmp = tmp_path
         self.storage = MagicMock()
@@ -40,9 +42,11 @@ class Env:
         self.key = key
         self.agent = agent
         self.run = None
+        self.preset = preset
+        self.redis = FakeRedis()
 
-    async def _execute(self, req, synth):
-        self.seen.request, self.seen.synth = req, synth
+    async def _execute(self, req, synth, channel=None):
+        self.seen.request, self.seen.synth, self.seen.channel = req, synth, channel
         self.seen.status_during = svc.get_run(ORG, self.run["run_id"])["status"]
         files = {}
         for name in self.tracks:
@@ -67,7 +71,7 @@ class Env:
         ]
         for p in self.patches:
             p.start()
-        self.run = svc.create_run(ORG, "me@x.com", agent_id="ag1", agent_name="A", preset_id="barge_in", language="hi")
+        self.run = svc.create_run(ORG, "me@x.com", agent_id="ag1", agent_name="A", preset_id=self.preset, language="hi")
         return self
 
     def __exit__(self, *exc):
@@ -75,7 +79,7 @@ class Env:
             p.stop()
 
     def go(self, run_id: str | None = None):
-        return asyncio.run(tasks.run_simulation({}, ORG, run_id or self.run["run_id"]))
+        return asyncio.run(tasks.run_simulation({"redis": self.redis}, ORG, run_id or self.run["run_id"]))
 
     def doc(self):
         return svc.get_run(ORG, self.run["run_id"])
@@ -165,8 +169,8 @@ def test_unknown_run_is_a_no_op(tmp_path):
 
 def test_audio_is_removed_if_the_run_was_deleted_while_executing(tmp_path):
     with Env(tmp_path) as e:
-        async def execute_then_delete(req, synth):
-            res = await e._execute(req, synth)
+        async def execute_then_delete(req, synth, channel=None):
+            res = await e._execute(req, synth, channel)
             svc.delete_run(ORG, e.run["run_id"])
             return res
         e.execute.side_effect = execute_then_delete
@@ -185,4 +189,54 @@ def test_upload_failure_fails_the_run(tmp_path):
 def test_job_is_registered_with_the_worker_and_a_generous_timeout():
     names = {getattr(f, "name", getattr(f, "__name__", None)): f for f in WorkerSettings.functions}
     assert FunctionNames.RUN_SIMULATION.value in names
-    assert getattr(names["run_simulation"], "timeout_s", None) >= 180
+    assert getattr(names["run_simulation"], "timeout_s", None) >= 900
+
+
+
+# ---------------- steered runs ----------------
+def test_a_steered_run_gets_a_channel_for_its_own_run(tmp_path):
+    with Env(tmp_path, preset="steered") as e:
+        e.go()
+        ch = e.seen.channel
+        assert isinstance(ch, live.RedisChannel)
+        asyncio.run(live.push_command(e.redis, e.run["run_id"], {"type": "finish"}))
+        assert asyncio.run(ch.next_command(0.1)) == {"type": "finish"}
+        assert e.seen.request.preset_id == "steered"
+
+
+def test_an_automatic_run_gets_no_channel(tmp_path):
+    with Env(tmp_path) as e:
+        e.go()
+        assert e.seen.channel is None
+
+
+def test_a_steered_call_cannot_outlive_the_job_timeout(tmp_path):
+    with Env(tmp_path, preset="steered") as e:
+        e.go()
+        names = {getattr(f, "name", None): f for f in WorkerSettings.functions}
+        timeout = names["run_simulation"].timeout_s
+        assert e.seen.request.max_duration_s + 120 <= timeout   # room for the verdict and the upload
+
+
+def test_live_data_is_cleared_when_a_steered_run_ends(tmp_path):
+    with Env(tmp_path, preset="steered") as e:
+        asyncio.run(live.push_command(e.redis, e.run["run_id"], {"type": "interrupt"}))   # never read
+        asyncio.run(live.RedisChannel(e.redis, e.run["run_id"]).publish({"type": "started"}))
+        e.go()
+        assert e.redis.lists == {}
+
+
+def test_live_data_is_cleared_even_when_the_run_crashes(tmp_path):
+    with Env(tmp_path, preset="steered") as e:
+        e.execute.side_effect = RuntimeError("boom")
+        asyncio.run(live.RedisChannel(e.redis, e.run["run_id"]).publish({"type": "started"}))
+        e.go()
+        assert e.doc()["status"] == "failed" and e.redis.lists == {}
+
+
+def test_what_the_person_did_is_stored_with_the_run(tmp_path):
+    with Env(tmp_path, preset="steered") as e:
+        e.result_doc = {**DONE_DOC, "ended_reason": "finished",
+                        "injections": [{"kind": "interrupt", "text": "t", "t_ms": 5.0, "agent_speaking": True}]}
+        e.go()
+        assert e.doc()["injections"][0]["kind"] == "interrupt" and e.doc()["ended_reason"] == "finished"
