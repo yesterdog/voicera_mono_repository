@@ -194,6 +194,16 @@ python -m pytest apps/simulator/tests apps/runtime/tests -q
 
 Run from the repository root. The suite covers the codec (checked against the standard library's G.711), the playout model, the verifier, scenario validation, the session against an in-process fake, and a wire-level end-to-end test that runs a `Session` against the real runtime route, Pipecat transport, and Vobiz/Plivo serializer with a scripted bot in place of STT, LLM, and TTS.
 
+## Downloading the transcript
+
+The **Conversation** card has **Download transcript** buttons in three formats, all built in the browser from what the page shows (so they match it, including the times):
+
+- **Text**: a header (agent, language, start time) and one line per turn, `[0:03.4] Caller (barge-in test): …`, with *Agent understood* under each caller line.
+- **CSV**: `time_s, speaker, kind, text, agent_understood, languages`, UTF-8 with a byte-order mark so a spreadsheet reads Hindi correctly.
+- **JSON**: the run (id, agent, language, start, tests, plan), every turn with its time, kind, source, text, what the agent understood and the languages, and the results.
+
+Files are named like `simulator-<agent>-<yyyymmdd-hhmmss UTC>-transcript.<ext>`. As on the page, the agent's text is what it generated; see *What was said versus what was heard*.
+
 ## Downloading the audio
 
 A finished run's recording can be downloaded from its Timeline card (**Download**): the track currently selected (both sides, the agent or the caller) as a WAV named like `simulator-<agent>-<yyyymmdd-hhmmss UTC>-call.wav`. The file is the stored recording, served by `GET /runs/{run_id}/audio/{track}`.

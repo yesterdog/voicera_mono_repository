@@ -194,3 +194,7 @@ Direction changed after step 1: the create page has **no "What to test"**. A cal
 
 ## Fix: the caller now replies to the agent (default on)
 Symptom: a plain call "started but the caller sends nothing". Cause: the caller said nothing, so the agent's idle handler (`apps/runtime/services/pipecat/idle.py`, `on_user_turn_idle`) ended the call about 30 s after its greeting (38 s in a 60 s call). Fix: `call.respond` (default true, the plan; `{"type":"respond","on":..}` live; a tick box on the live panel) makes the caller reply after each agent turn that ended on its own, alternating "please tell me in detail" and "okay, please go on" (all ten languages; the new lines are drafts, each synthesised and transcribed back word for word). The reply is never over the agent, never right after an interruption, and a one-word reply is not enough (the agent ignored "हाँ"). With replies on, the automatic barge-in no longer asks the agent for more itself. The old scripted scenarios keep `respond: false`. Checked on the real agent: a 75 s call with the caller replying at 9, 34 and 58 s and the agent answering each time (before: hung up at 38 s).
+
+
+## Transcript download (added)
+The Conversation card has Text, CSV and JSON download buttons (`lib/simulator-export.ts`, tested; CSV has a BOM for Hindi in spreadsheets). Checked in the browser on a finished 76 s call: the Text and CSV files it would save were correct (agent, language, start, timed turns, "Agent understood" lines). The file save itself was intercepted, not performed.

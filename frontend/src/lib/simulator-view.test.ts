@@ -9,6 +9,7 @@ import {
   resultSummary,
   testLabel,
   testsLabel,
+  transcriptFileName,
   checkLabel,
   eventLabel,
   formatMs,
@@ -312,5 +313,15 @@ describe("tests and results", () => {
     expect(callerLineLabel({ kind: "say", source: "human" })).toBe("Caller · you");
     expect(callerLineLabel({ kind: "interrupt", source: "human" })).toBe("Caller · you, barging in");
     expect(callerLineLabel({})).toBe("Caller");
+  });
+});
+
+
+describe("transcriptFileName", () => {
+  const run = { agent_name: "Simulator Hindi EMI", created_at: "2026-10-12T15:29:07.123456Z" };
+  it("names the file like the audio, with the format", () => {
+    expect(transcriptFileName(run, "txt")).toBe("simulator-simulator-hindi-emi-20261012-152907-transcript.txt");
+    expect(transcriptFileName(run, "csv")).toBe("simulator-simulator-hindi-emi-20261012-152907-transcript.csv");
+    expect(transcriptFileName(run, "json")).toBe("simulator-simulator-hindi-emi-20261012-152907-transcript.json");
   });
 });

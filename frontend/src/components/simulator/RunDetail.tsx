@@ -30,7 +30,9 @@ import {
   overallHeadline,
   runIsActive,
   testsLabel,
+  transcriptFileName,
 } from "@/lib/simulator-view";
+import { downloadTextFile, toCsv, toJson, toText } from "@/lib/simulator-export";
 import { planForRun } from "@/lib/simulator-plan";
 import {
   activeLineIndex,
@@ -144,6 +146,23 @@ export function RunDetail({ runId, onNotify }: Props) {
     [run],
   );
   const activeLine = activeLineIndex(lines, playheadMs);
+
+  function downloadTranscript(format: "txt" | "csv" | "json") {
+    if (!run) return;
+    const exportRun = {
+      run_id: run.run_id,
+      agent_name: run.agent_name,
+      language: run.language,
+      created_at: run.created_at,
+      tests: run.tests,
+      plan: run.plan,
+      results: run.results,
+    };
+    const content =
+      format === "txt" ? toText(exportRun, lines) : format === "csv" ? toCsv(lines) : toJson(exportRun, lines);
+    const mime = format === "txt" ? "text/plain" : format === "csv" ? "text/csv" : "application/json";
+    downloadTextFile(transcriptFileName(run, format), content, mime);
+  }
 
   async function rerun() {
     if (!run) return;
@@ -314,7 +333,31 @@ export function RunDetail({ runId, onNotify }: Props) {
 
           <div className="grid items-start gap-6 lg:grid-cols-[1.35fr_1fr]">
             <Card className="flex flex-col gap-3 p-5">
-              <span className="text-sm font-semibold">Conversation</span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-semibold">Conversation</span>
+                <div role="group" aria-label="Download the transcript" className="flex items-center gap-1.5">
+                  <span className="text-xs text-v-muted">Download transcript</span>
+                  {(
+                    [
+                      ["txt", "Text"],
+                      ["csv", "CSV"],
+                      ["json", "JSON"],
+                    ] as const
+                  ).map(([format, label]) => (
+                    <Button
+                      key={format}
+                      size="sm"
+                      variant="outline"
+                      disabled={lines.length === 0}
+                      onClick={() => downloadTranscript(format)}
+                      aria-label={`Download the transcript as ${label}`}
+                    >
+                      <Download className="size-3.5" strokeWidth={2} />
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
               {lines.length === 0 ? (
                 <p className="text-sm text-v-muted">No conversation was captured.</p>
               ) : (

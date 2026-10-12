@@ -232,8 +232,7 @@ export function summaryHeadline(run: SimulatorRunSummary, replyStarted?: boolean
 
 const TRACK_WORD: Record<string, string> = { mixed: "call", bot: "agent", testbot: "caller" };
 
-/** A file name for a downloaded recording: agent, start of the call, and which track it is. */
-export function audioFileName(run: { agent_name: string; created_at: string }, track: string): string {
+function fileBase(run: { agent_name: string; created_at: string }): string[] {
   const agent =
     run.agent_name
       .toLowerCase()
@@ -241,7 +240,17 @@ export function audioFileName(run: { agent_name: string; created_at: string }, t
       .replace(/^-+|-+$/g, "") || "agent";
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/.exec(run.created_at);
   const when = m ? `${m[1]}${m[2]}${m[3]}-${m[4]}${m[5]}${m[6]}` : "";
-  return ["simulator", agent, when, TRACK_WORD[track] ?? track].filter(Boolean).join("-") + ".wav";
+  return ["simulator", agent, when].filter(Boolean);
+}
+
+/** A file name for a downloaded recording: agent, start of the call, and which track it is. */
+export function audioFileName(run: { agent_name: string; created_at: string }, track: string): string {
+  return [...fileBase(run), TRACK_WORD[track] ?? track].join("-") + ".wav";
+}
+
+/** A file name for a downloaded transcript: agent, start of the call, and the format. */
+export function transcriptFileName(run: { agent_name: string; created_at: string }, format: string): string {
+  return [...fileBase(run), "transcript"].join("-") + `.${format}`;
 }
 
 export interface CallerLanguageChoice {
