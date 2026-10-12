@@ -10,7 +10,6 @@ import { Spinner } from "@/components/ui/Spinner";
 import { useAuth } from "@/components/AuthProvider";
 import { HistoryDateFilter } from "@/components/dashboard/HistoryDateFilter";
 import { DeleteRunDialog } from "@/components/simulator/DeleteRunDialog";
-import { RunSimulationDialog } from "@/components/simulator/RunSimulationDialog";
 import { VerdictBadge } from "@/components/simulator/VerdictBadge";
 import { listAgents } from "@/lib/api-client";
 import type { AgentApiResponse } from "@/lib/api-types";
@@ -22,15 +21,12 @@ import {
   type SimulatorRunSummary,
 } from "@/lib/api/simulator";
 import { formatDateTime } from "@/lib/format";
-import { formatMs, languageLabel, runIsActive } from "@/lib/simulator-view";
+import { LANGUAGES, formatMs, languageLabel, runIsActive, testsLabel } from "@/lib/simulator-view";
 import { useDateRangeFilter } from "@/lib/use-date-range-filter";
 
 const PAGE_SIZE = 20;
 const POLL_MS = 3000;
-const LANGUAGE_OPTIONS = [
-  { value: "hi", label: "Hindi" },
-  { value: "mr", label: "Marathi" },
-];
+const LANGUAGE_OPTIONS = Object.entries(LANGUAGES).map(([value, label]) => ({ value, label }));
 
 interface Props {
   onNotify: (title: string, note: string) => void;
@@ -57,7 +53,6 @@ export function SimulatorRuns({ onNotify }: Props) {
   const [creators, setCreators] = useState<SimulatorCreator[]>([]);
   const [agents, setAgents] = useState<AgentApiResponse[]>([]);
 
-  const [runOpen, setRunOpen] = useState(false);
   const [toDelete, setToDelete] = useState<SimulatorRunSummary | null>(null);
 
   const hasRows = useRef(false);
@@ -131,13 +126,13 @@ export function SimulatorRuns({ onNotify }: Props) {
           <span className="font-mono text-[10px] uppercase tracking-[.16em] text-v-muted">Quality</span>
           <h1 className="text-3xl font-semibold tracking-tight">Simulator</h1>
           <p className="max-w-[70ch] text-sm font-light leading-relaxed text-v-muted-2">
-            A simulated caller talks to your agent and checks how it behaves when interrupted: does it stop,
-            how fast, and does it answer. The caller speaks nine Indian languages and English, and can mix them.
+            A simulated caller phones your agent. Tick what to test, such as a barge-in, and step into the call
+            yourself at any time. The caller speaks nine Indian languages and English.
           </p>
         </div>
-        <Button onClick={() => setRunOpen(true)}>
+        <Button onClick={() => router.push("/simulator/new")}>
           <FlaskConical className="size-4" strokeWidth={1.9} />
-          Run simulation
+          New call
         </Button>
       </div>
 
@@ -297,7 +292,7 @@ export function SimulatorRuns({ onNotify }: Props) {
             <thead>
               <tr className="border-b border-v-line text-left font-mono text-[10px] uppercase tracking-[.1em] text-v-muted">
                 <th className="px-4 py-3 font-medium">Result</th>
-                <th className="px-4 py-3 font-medium">Scenario</th>
+                <th className="px-4 py-3 font-medium">Tests</th>
                 <th className="px-4 py-3 font-medium">Agent</th>
                 <th className="px-4 py-3 font-medium">Language</th>
                 <th className="px-4 py-3 font-medium">Agent reacted</th>
@@ -319,7 +314,7 @@ export function SimulatorRuns({ onNotify }: Props) {
                     <td className="px-4 py-3">
                       <VerdictBadge status={r.status} verdict={r.verdict_status} />
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 font-medium">{r.preset_label}</td>
+                    <td className="px-4 py-3 font-medium">{testsLabel(r.tests)}</td>
                     <td className="px-4 py-3">{r.agent_name}</td>
                     <td className="px-4 py-3 text-v-muted">{languageLabel(r.language)}</td>
                     <td className="whitespace-nowrap px-4 py-3 tabular-nums text-v-muted">{formatMs(r.signal_latency_ms)}</td>
@@ -370,15 +365,6 @@ export function SimulatorRuns({ onNotify }: Props) {
           </div>
         </div>
       ) : null}
-
-      <RunSimulationDialog
-        open={runOpen}
-        onClose={() => setRunOpen(false)}
-        onCreated={(run) => {
-          setRunOpen(false);
-          router.push(`/simulator/${run.run_id}`);
-        }}
-      />
 
       <DeleteRunDialog
         run={toDelete}

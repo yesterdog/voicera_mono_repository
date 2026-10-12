@@ -22,7 +22,7 @@ const stop = (t: number): LiveWire => ({ type: "event", t_ms: t, source: "bot", 
 const said = (t: number, text: string): LiveWire => ({ type: "transcript", t_ms: t, role: "assistant", content: text });
 const injected = (
   t: number, kind: "say" | "interrupt", text: string, speaking = true, languages: string[] = ["hi"],
-): LiveWire => ({ type: "injected", kind, text, t_ms: t, agent_speaking: speaking, languages });
+): LiveWire => ({ type: "injected", kind, text, t_ms: t, agent_speaking: speaking, languages, source: "human" });
 
 describe("applyLive", () => {
   it("starts empty", () => {
@@ -55,7 +55,7 @@ describe("applyLive", () => {
     const s = applyLive(emptyLive, [start(100), injected(1200, "interrupt", "रुकिए")]);
     expect(s.lines[1]).toEqual({
       speaker: "caller", t_ms: 1200, text: "रुकिए", kind: "interrupt", agentSpeaking: true, heard: null,
-      languages: ["hi"],
+      languages: ["hi"], source: "human",
     });
   });
 
@@ -120,6 +120,7 @@ describe("endedLabel", () => {
     expect(endedLabel("idle")).toMatch(/no commands|inactiv|idle/i);
     expect(endedLabel("max_duration")).toBe("The call reached its time limit.");
     expect(endedLabel("hung_up")).toMatch(/agent hung up/i);
+    expect(endedLabel("tests_complete")).toBe("The tests finished, so the call ended.");
     expect(endedLabel("something_new")).toBe("The call ended.");
   });
 });

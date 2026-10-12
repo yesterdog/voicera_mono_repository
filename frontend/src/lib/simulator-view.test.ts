@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
   agentLanguageWarning,
+  callerLineLabel,
   audioFileName,
   callerLanguageChoices,
   languageMixLabel,
+  overallHeadline,
+  resultSummary,
+  testLabel,
+  testsLabel,
   checkLabel,
   eventLabel,
   formatMs,
@@ -45,7 +50,7 @@ describe("verdictMeta", () => {
   });
   it("unknown verdicts degrade gracefully", () => {
     expect(verdictMeta("completed", "mystery").label).toBe("mystery");
-    expect(verdictMeta("completed", null).label).toBe("No verdict");
+    expect(verdictMeta("completed", null).label).toBe("Completed");
   });
 });
 
@@ -242,5 +247,69 @@ describe("languageMixLabel", () => {
     expect(languageMixLabel(["hi"])).toBeNull();
     expect(languageMixLabel([])).toBeNull();
     expect(languageMixLabel(undefined)).toBeNull();
+  });
+});
+
+
+describe("tests and results", () => {
+  const pass = { test: "barge_in", status: "pass", failure_reason: null, source: "auto", stop_latency_ms: 2100 };
+
+  it("names the tests", () => {
+    expect(testLabel("barge_in")).toBe("Barge-in");
+    expect(testLabel("backchannel")).toBe("Backchannel");
+    expect(testLabel("manual_barge_in")).toBe("Your barge-in");
+    expect(testLabel("follow_up")).toBe("Follow up");
+  });
+
+  it("lists the tests of a call, or calls it smooth when there are none", () => {
+    expect(testsLabel(["backchannel", "barge_in"])).toBe("Backchannel, Barge-in");
+    expect(testsLabel([])).toBe("Smooth call");
+  });
+
+  it("summarises one result in a sentence", () => {
+    expect(resultSummary({ ...pass }, true)).toBe("The agent stopped 2.1 s after the caller started talking, then replied.");
+    expect(resultSummary({ ...pass }, false)).toBe(
+      "The agent stopped 2.1 s after the caller started talking, but did not reply in time.",
+    );
+    expect(resultSummary({ test: "backchannel", status: "pass", failure_reason: null, source: "auto" }, true)).toBe(
+      "The agent kept talking through a short acknowledgement, as it should.",
+    );
+    expect(
+      resultSummary({ test: "backchannel", status: "fail", failure_reason: "wrongly_interrupted", source: "auto" }, false),
+    ).toBe("The agent stopped for a short acknowledgement it should have ignored.");
+    expect(resultSummary({ test: "barge_in", status: "fail", failure_reason: "did_not_stop", source: "auto" }, false)).toBe(
+      "The agent kept talking over the caller.",
+    );
+  });
+
+  it("explains a test that did not run", () => {
+    expect(
+      resultSummary({ test: "barge_in", status: "skipped", failure_reason: "manually_steered", source: "auto" }, false),
+    ).toBe("Skipped: you stepped into the call before this test ran.");
+    expect(
+      resultSummary({ test: "barge_in", status: "skipped", failure_reason: "call_ended", source: "auto" }, false),
+    ).toBe("Skipped: the call ended before this test could run.");
+  });
+
+  it("says how a whole call went", () => {
+    const base = { status: "completed", error: null };
+    expect(overallHeadline({ ...base, results: [] })).toBe("The call ran to its end. Nothing was tested.");
+    expect(overallHeadline({ ...base, results: [pass] }, true)).toBe(
+      "The agent stopped 2.1 s after the caller started talking, then replied.",
+    );
+    const two = [pass, { test: "backchannel", status: "fail", failure_reason: "wrongly_interrupted", source: "auto" }];
+    expect(overallHeadline({ ...base, results: two })).toBe("1 of 2 tests passed. Backchannel failed.");
+    expect(overallHeadline({ ...base, results: [pass, { ...pass, test: "backchannel" }] })).toBe("Both tests passed.");
+    const skipped = [pass, { test: "backchannel", status: "skipped", failure_reason: "manually_steered", source: "auto" }];
+    expect(overallHeadline({ ...base, results: skipped })).toBe("1 of 2 tests passed. 1 was skipped.");
+  });
+
+  it("labels each line the caller spoke", () => {
+    expect(callerLineLabel({ kind: "barge_in", source: "auto" })).toBe("Caller · barge-in test");
+    expect(callerLineLabel({ kind: "backchannel", source: "auto" })).toBe("Caller · acknowledgement test");
+    expect(callerLineLabel({ kind: "priming", source: "auto" })).toBe("Caller · asked the agent for more");
+    expect(callerLineLabel({ kind: "say", source: "human" })).toBe("Caller · you");
+    expect(callerLineLabel({ kind: "interrupt", source: "human" })).toBe("Caller · you, barging in");
+    expect(callerLineLabel({})).toBe("Caller");
   });
 });

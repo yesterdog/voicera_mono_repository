@@ -16,11 +16,14 @@ from apps.simulator.tests.test_live_audio import AudioChannel
 class LengthSynth:
     """A short sound for a short line, a longer one for a sentence (as real speech would be)."""
 
-    def __init__(self):
+    def __init__(self, delay_s=0.0):
         self.calls = []
+        self.delay_s = delay_s     # how long a real voice takes to produce the line
 
     async def __call__(self, text, language, sample_rate):
         self.calls.append((text, language))
+        if self.delay_s:
+            await asyncio.sleep(self.delay_s)
         return audio.tone(min(1200, 100 + 40 * len(text)), sample_rate, amp=9000)
 
 
@@ -135,6 +138,7 @@ def test_several_tests_run_in_turn_in_one_call(tmp_path):
     doc = result.doc
     assert [r["test"] for r in doc["results"]] == ["backchannel", "barge_in"]
     assert [r["status"] for r in doc["results"]] == ["pass", "pass"]
+    assert doc["metrics"]["stop_latency_ms"] > 0       # the headline numbers come from the interruption
     assert [i["kind"] for i in doc["injections"]] == ["backchannel", "barge_in"]
     assert doc["verdict"]["status"] == "pass"
 
@@ -257,3 +261,16 @@ def test_the_overall_result_carries_the_worst_tests_checks():
     worst = overall(results)
     assert worst["failure_reason"] == "did_not_stop" and worst["checks"] == [{"name": "bad"}]
     assert set(worst) == {"status", "verified", "failure_reason", "stop_latency_ms", "signal_latency_ms", "checks"}
+
+
+# ---- the caller must reach the agent while it is audible ------------------------------------
+
+def test_a_slow_voice_and_a_pausing_agent_do_not_make_the_caller_miss_the_agent(tmp_path):
+    """Real agents pause between sentences for longer than the caller can ignore, and a real voice takes
+    time to produce a line. The caller prepares its line while it waits and fires only while the agent can
+    be heard, so the test measures the agent and not the timing of the caller."""
+    result, *_ = call(dict(speak_ms=12000, phrase_ms=1500, pause_ms=1000), tmp_path,
+                      plan(barge_in={"on": True, "after_ms": 1000}), synth=LengthSynth(delay_s=0.8))
+    barge = by_test(result.doc)["barge_in"]
+    assert barge["status"] == "pass", barge
+    assert barge["checks"][0]["passed"] is True

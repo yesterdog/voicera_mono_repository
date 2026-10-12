@@ -80,3 +80,105 @@ A user saw a full agent transcript but did not hear all of it. Cause: runs ended
 - `SIMULATOR_ENABLED` has no user auth: keep it off in production and set `SIMULATOR_TOKEN` anywhere reachable.
 - Data handling for recordings (PII, retention): runs and audio are kept until deleted; no retention policy yet.
 - Cost control: any member can start runs; there is no per-org limit yet.
+
+
+---
+
+# v0.2 plan: one call, a plan, and what to test (agreed in discussion; step 1 built, see "Step 1 status")
+
+Everything below was agreed in conversation and has not been built. It replaces the "pick a scenario in a dialog" model. Items marked **Open** still need a decision.
+
+## 1. One kind of call, driven by a plan
+- The Run simulation dialog goes away. A **New call** page replaces it; starting a call opens the live call page.
+- There is no separate Barge-in, Backchannel or Assisted (human) call any more. Every run is the same kind of call. With nothing ticked it is a **smooth call**: the caller listens and nothing interrupts. Old runs stay viewable, and the old scenarios stay in the API for later CI use, but the UI no longer offers them.
+- A call is described by a **plan**: structured data (YAML/JSON) with four parts: `call` (language, length), `behaviours` (barge-in, backchannel, follow-up, mash, switcher, noise), `caller` (the structured prompt, section 4) and `checks` (expected answers, judge). The create page is a form over this schema; the same plan can be viewed, edited and exported as text, and the API accepts a plan directly (for nightly runs and CI). Every run stores the **resolved plan it actually ran with**, so editing a plan later never rewrites old results. Secrets never go in plans.
+- A plan can `extend` a named base plan; anything changed on the create page is an override recorded in the snapshot. One validator serves the file and the form.
+- Grow `scenario.py` / `assertions.py` (a schema and assertions that exist but are not connected to the runner) into this schema instead of starting again.
+- **Open:** where plan files live: in the repo (git, CI) or in an in-app organisation library, or both. Leaning to both, with the same schema. Saved profiles (a named plan) wait until someone has typed the same settings three times.
+
+## 2. What to test: tick boxes, each with sensible defaults
+Each tick box has a "settings" fold-out. A bare tick must work.
+
+| Test | Default when ticked |
+|---|---|
+| **Barge-in** | Interrupt once after 2.5 s of agent speech, with a short question in the caller's language. Verified by the existing three-part proof. |
+| **Backchannel** | One short "yes" while the agent talks; the agent must not stop. |
+| **Follow-up questions** | One follow-up after the agent's first full answer, depth 1, a generic "can you explain that?" (or custom text). |
+| **Answer accuracy** | No default: ticking it asks for a question and the expected answer. Checked by keywords, optionally an LLM judge (section 7). |
+| **Mash** | Mixed-language speech: the caller's language plus English, 70/30, English used for nouns and short phrases (section 5). |
+| **Switcher** | The caller asks the agent to change language (section 6). Only offered when the agent has two or more languages. |
+| **Noise** | Low-level street noise, 15 dB below the caller's speech (section 8). |
+
+Results are **per test**, one line each on the run page; the list shows the worst one. A call with nothing ticked shows "Call completed", not "Unverified".
+
+## 3. Human intervention on every call
+- The live panel (say a line, **Barge in**, add time, end call, plus noise on/off and level) appears on every running call, not only a special mode.
+- A barge-in from the panel can use a typed message; with an empty box it uses the default interruption line.
+- **Any manual action pauses the automatic tests** for the rest of the call, and the result says "manually steered", so a test is never counted for a call the person changed. The person's actions are logged as events.
+
+## 4. The caller's structured prompt
+Fields, not free text: `persona` (cooperative, impatient, confused, terse, chatty, hostile, plus an optional note), `goal` (what it wants and what counts as success), `opening` (the first thing it asks, optional), `knows` (facts it reveals only when asked), `language style` (pure, or mixed: second language and share), `wording` (model, temperature 0). The system assembles the final prompt: a fixed contract (one short sentence at a time, never reveals it is a test, right script per language, length cap) + the fields + the conversation so far. Every generated line goes through a **validator** (script rule, one language at a time where required, length) and is rejected or regenerated if it fails. Each run stores the resolved prompt, the model and the exact lines spoken. The *when* of each behaviour stays in code; the prompt supplies only the words. Interruption wording can respond to earlier turns, not to the agent's current sentence (its text is not available until the turn ends). Scripted lines (the current canned lines) are the fallback when the prompt is empty.
+- **Open:** which LLM. Leaning to the organisation's OpenRouter key (the same one the agent uses) with a small fast default, changeable in the plan. Hindi and Marathi quality of that model is untested.
+
+## 5. Mash: mixed languages inside a sentence
+Example: "I can come, लेकिन पक्का बता नहीं सकता". Settings: the languages, the share of each, where mixing happens (nouns, fillers, phrases). Output contract: Hindi words in Devanagari, English words in Latin, so the existing script-based splitter (`mixed_speech.py`) voices each part; a transliteration step handles Hindi a person typed in Latin letters. Prompting alone writes the sentence but cannot voice it correctly, so it is prompt + output contract + validator. **To decide with real audio before building:** voice a mixed line as separate runs per language (current) or as one call to the TTS. Proof: the agent's recognised text against what was said (a match score), and whether the meaning survived (judge).
+
+## 6. Switcher: the caller asks the agent to change language
+The runtime switches pipelines through an LLM tool, `switch_language`, which the model calls when the caller clearly asks. The caller is in **one language at a time** and changes at a switch point.
+```yaml
+switcher:
+  on: true
+  visit: [en, mr]        # default: every other configured language once
+  order: sequence        # sequence | random (seeded) | all_pairs
+  return_to_start: false
+  request_in: current    # current | new  (default current)
+  asks: 2                # maximum times the caller asks for one switch before recording a failure
+  wait_s: 6              # how long to wait for a switch after each ask; the second ask rephrases
+```
+- **Several targets:** the agent may have three or more languages. `all_pairs` covers every ordered pair (six for three languages) in one chained call of seven stops. Per-pair separate runs come later via a run matrix. The create page suggests a minimum call length (about 30 to 40 s per switch plus extra asks).
+- **How the caller knows it worked** (see the layered evidence): a new runtime event "active language is now X" (instant, the only signal fast enough to decide to re-ask), the voice-language setting, the reply's script (late, and cannot separate Hindi from Marathi), the agent's recognition of the caller's next line, and optionally language detection on the agent's audio (works for any bot, slower, untested for Hindi vs Marathi). A switch passes only when the event, the reply language and the next recognition agree; failures are told apart (no switch, pipelines switched but reply still in the old language, reply right but the caller misheard).
+- **Checks:** wrong target (asked for Marathi, got English), a language the agent does not have (should decline), speaking the other language without asking (should not switch). One short caller line in each new phase also checks context is kept. The results show a grid of from-language by to-language.
+- Request lines: ten short sentences, each with its own language's name, for requests spoken in the new language; a small seeded table of language names per script for requests in the current language (English, Hindi, Marathi targets first), the rest written by the caller LLM under the same one-language validator.
+- Needs a **runtime change**: report `language_switched` (from, to) and the voice language to the simulator channel. Needs a test agent with two or three configured languages (mine is Hindi-only).
+
+## 7. Answer accuracy and the judge
+The caller asks the plan's question; the reply is checked against the expected answer: keywords or phrases (cheap, predictable) and optionally an LLM judge. Judge results are shown as "judge-assisted" until a small human-labelled calibration set exists for Hindi and Marathi. The judge is a separate prompt from the caller.
+
+## 8. Noise
+Noise goes into the caller's audio (what the agent hears), continuously including silences, mixed under the caller's speech at a level relative to it. Built-in sources are generated, honest approximations, with no licences: white, pink, low-rumble traffic, and speech-like babble from modulated noise; an organisation can also upload its own noise file. It can be turned on or off and adjusted during the call. Most useful result: a check for the agent interrupting itself or reacting when the caller said nothing. Detail: the caller's own track will contain noise, so the waveform and any silence-based logic must account for it.
+
+## 9. Telemetry (new)
+The agent's pipeline already measures its own timings (for example text-to-speech time to first byte, seen in the runtime log) but they are not captured. Add a metrics observer to the runtime event stream.
+- **Per turn:** end-of-speech decision, speech-recognition delay, LLM time to first token (TTFT) and total, token counts, text-to-speech time to first byte and first audio, characters synthesised, and the response latency the caller measured on the wire.
+- **Per call:** p50 and p95 for each stage, interruption counts, totals. Reported separately **per phase and language**, since each language uses its own configuration (this is the comparison between pipelines).
+- **Speech-recognition accuracy:** what was said against what the agent understood, as a match score; most useful with noise and Mash.
+- Anything a provider does not report is shown as "not reported", never guessed.
+
+## 10. Build order (one commit each, tests first, then a real run)
+1. The New call page, the plan as data, the single call type, test selection with defaults, human intervention on every call, per-test results. Mostly rewiring what exists.
+2. Telemetry.
+3. Noise, with the self-interruption check.
+4. Runtime language-switch events, then Switcher, then Mash (after the TTS A/B).
+5. The caller prompt with LLM-written lines and the validator, then follow-up questions and answer accuracy with the judge.
+6. Plan files and profiles: import/export, API submission, the library.
+
+## 11. Decisions
+**Settled:**
+- Plan files live in **both** places (repo files for CI, an in-app organisation library), with one schema.
+- The caller's LLM runs through **OpenRouter** (the organisation's key); the judge uses the default model.
+- `all_pairs` is **one chained call**; per-pair runs come later via a run matrix.
+- Dropped: the earlier "configure the bot's languages" item.
+
+**Failed switch, defined.** An ask starts when the caller finishes the request audio and waits `wait_s` for the runtime's "switched to X" event. Passed: the event arrives in time and names the requested language. Another ask (rephrased): no event, up to `asks`. Failed: no event after every ask. Further failure reasons even when an event arrives: *wrong target* (event names another language), *reply in the old language*, *not understood* (the agent's recognition of the caller's next line in the new language is badly off), plus a *slow* warning above a limit. Switch events only count after an ask (one with no ask fails the speak-without-asking check). For agents outside our runtime there is no event, so the result is "unverified" (judged late from the reply language), not "failed".
+
+**Still open:**
+- **Mixed-speech voicing:** decided to voice a mixed line as **one TTS call** by default (`voicing: single`); `split` (separate runs per language, built today, audible seams) stays as an option. The listening comparison of both is deferred until Mash is set up.
+- **After a failed switch:** `after_failure: probe | stop`. Default `probe` (speak one more line in the new language to see whether the agent adapts anyway); to be confirmed.
+
+
+## Step 1 status (built)
+Built, tested and checked against the real stack: the **New call page** (no modal; the form is drawn from `GET /simulator/catalogue`), the **plan** as validated data (`apps/simulator/plan.py`), one plan-driven call path (`calls.py`; `runner.py` is now only connection and result assembly; `record.py`, `observe.py`, `live.py` hold the rest), tick boxes for **Barge-in** and **Backchannel**, **human intervention on every call** (Barge in with optional typed words, Say it, +time, End call; stepping in pauses the tests that have not run), per-test **results** and an overall verdict (the worst), the list's **Tests** column, and the old scenarios kept as plans in the API.
+- Real runs: barge-in + backchannel in one call, 3 of 3 passed on the real Hindi agent; a smooth call ran its 30 s and ended with no verdict; an invalid plan was refused with every problem listed; a person's barge-in with their own mixed Hindi/English words was spoken and recorded.
+- A real bug found and fixed on the way: a backchannel fired during a pause between the agent's sentences was reported "invalid: agent was silent". The caller now prepares its line while it waits and fires only while the agent is audible (as the verifier judges it).
+- Not yet in the plan: follow-up, answer accuracy, noise, Mash, Switcher, the structured caller prompt, telemetry, plan files, profiles (steps 2 to 6 above). The plan parser refuses those keys until they exist.
+- Behaviour changes to know about: a smooth call has no verdict (shown as "Completed"); every call now accepts commands; the idle timeout applies only after a person took part; calls end with reason `tests_complete` when their tests are done.

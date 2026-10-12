@@ -4,6 +4,7 @@ import type {
   SimulatorInjection,
   SimulatorTranscript,
 } from "@/lib/api/simulator";
+import type { CallerKind } from "@/lib/simulator-live";
 
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -100,7 +101,8 @@ export interface ConversationLine {
   /** For the caller: what the agent's speech recogniser understood. */
   heard?: string | null;
   /** For a steered call: whether the person typed the line or pressed "interrupt". */
-  kind?: "say" | "interrupt";
+  kind?: CallerKind;
+  source?: "auto" | "human";
   /** For a steered call: the languages the line was spoken in. */
   languages?: string[];
 }
@@ -138,7 +140,8 @@ export function buildConversation(
     ordered.forEach((inj, i) => {
       const until = ordered[i + 1]?.t_ms ?? Number.POSITIVE_INFINITY;
       lines.push({
-        speaker: "caller", t_ms: inj.t_ms, text: inj.text, kind: inj.kind, languages: inj.languages,
+        speaker: "caller", t_ms: inj.t_ms, text: inj.text, kind: inj.kind, source: inj.source,
+        languages: inj.languages,
         heard: heardBetween(inj.t_ms, until),
       });
     });

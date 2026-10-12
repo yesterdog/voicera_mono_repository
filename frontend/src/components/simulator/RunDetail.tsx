@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, CheckCircle2, Download, MinusCircle, Pause, Play, RotateCcw, Trash2, XCircle } from "lucide-react";
+import { ArrowLeft, Download, Pause, Play, RotateCcw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card, StatCard } from "@/components/ui/Card";
 import { Spinner } from "@/components/ui/Spinner";
 import { DeleteRunDialog } from "@/components/simulator/DeleteRunDialog";
 import { LiveCall } from "@/components/simulator/LiveCall";
 import { RunTimeline } from "@/components/simulator/RunTimeline";
+import { TestResults } from "@/components/simulator/TestResults";
 import { VerdictBadge } from "@/components/simulator/VerdictBadge";
 import { useRunAudio } from "@/hooks/useRunAudio";
 import { formatDateTime } from "@/lib/format";
@@ -20,14 +21,17 @@ import {
 } from "@/lib/api/simulator";
 import {
   audioFileName,
-  checkLabel,
+  callerLineLabel,
   eventLabel,
   formatMs,
   headline,
   languageLabel,
   languageMixLabel,
+  overallHeadline,
   runIsActive,
+  testsLabel,
 } from "@/lib/simulator-view";
+import { planForRun } from "@/lib/simulator-plan";
 import {
   activeLineIndex,
   buildConversation,
@@ -145,12 +149,7 @@ export function RunDetail({ runId, onNotify }: Props) {
     if (!run) return;
     setRerunning(true);
     try {
-      const next = await createRun({
-        agent_id: run.agent_id,
-        preset: run.preset_id,
-        language: run.language,
-        ...(run.max_duration_s ? { max_duration_s: run.max_duration_s } : {}),
-      });
+      const next = await createRun({ agent_id: run.agent_id, plan: planForRun(run) });
       router.push(`/simulator/${next.run_id}`);
     } catch (err) {
       onNotify("Couldn't start the run", err instanceof Error ? err.message : "Try again.");
@@ -178,17 +177,20 @@ export function RunDetail({ runId, onNotify }: Props) {
 
   const active = runIsActive(run.status);
   const m = run.metrics;
-  const text = headline({
-    status: run.status,
-    kind: run.kind,
-    verdict_status: run.verdict_status,
-    failure_reason: run.failure_reason,
-    error: run.error,
-    stop_latency_ms: m.stop_latency_ms,
-    signal_latency_ms: m.signal_latency_ms,
-    reply_started: m.reply_started,
-  });
-  const quietNote = run.kind === "backchannel" && run.verdict_status === "pass" ? "agent kept going" : undefined;
+  const text = run.plan
+    ? overallHeadline({ status: run.status, error: run.error, results: run.results }, m.reply_started)
+    : headline({
+        status: run.status,
+        kind: run.kind,
+        verdict_status: run.verdict_status,
+        failure_reason: run.failure_reason,
+        error: run.error,
+        stop_latency_ms: m.stop_latency_ms,
+        signal_latency_ms: m.signal_latency_ms,
+        reply_started: m.reply_started,
+      });
+  const tested = run.results.length > 0 || (!run.plan && run.verdict !== null);
+  const quietNote = run.results.some((r) => r.test === "backchannel" && r.status === "pass") ? "agent kept going" : undefined;
 
   return (
     <div className="flex flex-col gap-6">
@@ -197,11 +199,11 @@ export function RunDetail({ runId, onNotify }: Props) {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex min-w-0 flex-col gap-2">
             <div className="flex flex-wrap items-center gap-3">
-              <h1 className="text-3xl font-semibold tracking-tight">{run.preset_label}</h1>
+              <h1 className="text-3xl font-semibold tracking-tight">{run.kind === "call" ? "Call" : run.preset_label}</h1>
               <VerdictBadge status={run.status} verdict={run.verdict_status} />
             </div>
             <p className="text-sm font-light text-v-muted-2">
-              {run.agent_name} · {languageLabel(run.language)} · started by {run.created_by} ·{" "}
+              {run.agent_name} · {languageLabel(run.language)} · {testsLabel(run.tests)} · started by {run.created_by} ·{" "}
               {formatDateTime(run.created_at)}
               {run.provider ? ` · ${run.provider} ${run.codec === "mulaw" ? "µ-law" : "L16"} ${(run.sample_rate ?? 0) / 1000} kHz` : ""}
             </p>
@@ -232,6 +234,7 @@ export function RunDetail({ runId, onNotify }: Props) {
 
       {run.status === "completed" ? (
         <>
+          {tested ? (
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
             <StatCard label="Agent reacted" value={formatMs(m.signal_latency_ms)} note="after the caller started" />
             <StatCard label="Line went quiet" value={formatMs(m.stop_latency_ms)} note={quietNote ?? "after the caller started"} />
@@ -239,6 +242,7 @@ export function RunDetail({ runId, onNotify }: Props) {
             <StatCard label="Caller spoke for" value={formatMs(m.caller_utterance_ms)} />
             <StatCard label="Agent had spoken" value={formatMs(m.agent_speech_before_ms)} note="before the caller" />
           </div>
+          ) : null}
 
           {run.waveform ? (
             <Card className="flex flex-col gap-4 p-5">
@@ -326,7 +330,7 @@ export function RunDetail({ runId, onNotify }: Props) {
                         } ${i === activeLine ? "border-v-line-strong bg-v-soft" : "border-v-line bg-white hover:bg-v-surface-sunk"}`}
                       >
                         <span className="font-mono text-[10px] uppercase tracking-[.12em] text-v-muted">
-                          {line.speaker === "agent" ? "Agent" : "Caller"} · {(line.t_ms / 1000).toFixed(1)} s
+                          {line.speaker === "agent" ? "Agent" : callerLineLabel(line)} · {(line.t_ms / 1000).toFixed(1)} s
                           {languageMixLabel(line.languages) ? ` · ${languageMixLabel(line.languages)}` : ""}
                         </span>
                         {line.text ? (
@@ -336,7 +340,7 @@ export function RunDetail({ runId, onNotify }: Props) {
                         )}
                         {line.speaker === "caller" ? (
                           <span className="text-xs font-light text-v-muted">
-                            {line.kind === "interrupt" ? "Interruption. " : ""}
+
                             Agent understood: {line.heard ? `“${line.heard}”` : "nothing (no speech recognised)"}
                           </span>
                         ) : null}
@@ -348,32 +352,7 @@ export function RunDetail({ runId, onNotify }: Props) {
             </Card>
 
             <div className="flex flex-col gap-6">
-              <Card className="flex flex-col gap-3 p-5">
-                <span className="text-sm font-semibold">Proof</span>
-                {run.verdict?.checks.length ? (
-                  <ul className="flex flex-col gap-3">
-                    {run.verdict.checks.map((c) => (
-                      <li key={c.name} className="flex items-start gap-2.5">
-                        {c.passed === true ? (
-                          <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-v-ok" strokeWidth={2} aria-label="Passed" />
-                        ) : c.passed === false ? (
-                          <XCircle className="mt-0.5 size-4 shrink-0 text-v-danger" strokeWidth={2} aria-label="Failed" />
-                        ) : (
-                          <MinusCircle className="mt-0.5 size-4 shrink-0 text-v-faint" strokeWidth={2} aria-label="Not evaluated" />
-                        )}
-                        <span className="flex flex-col gap-0.5">
-                          <span className="text-sm font-medium">{checkLabel(c.name)}</span>
-                          <span className="text-xs font-light text-v-muted">
-                            {c.name === "content_addressed" && c.passed === null ? "Not judged yet" : c.detail}
-                          </span>
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-sm text-v-muted">No checks were recorded.</p>
-                )}
-              </Card>
+              <TestResults results={run.results} legacyVerdict={run.plan ? null : run.verdict} replyStarted={m.reply_started} />
 
               <Card className="flex flex-col gap-3 p-5">
                 <span className="text-sm font-semibold">Event log</span>

@@ -1,6 +1,7 @@
 import { API_BASE_URL, apiFetch, apiFetchBlob } from "@/lib/api/http";
 import { socketUrl } from "@/lib/live-audio";
-import type { LiveWire } from "@/lib/simulator-live";
+import type { CallerKind, LiveWire } from "@/lib/simulator-live";
+import type { Catalogue, WirePlan } from "@/lib/simulator-plan";
 
 export type RunStatus = "queued" | "running" | "completed" | "failed";
 export type VerdictStatus = "pass" | "fail" | "warn" | "invalid" | "unverified";
@@ -43,7 +44,8 @@ export interface SimulatorCaller {
 }
 
 export interface SimulatorInjection {
-  kind: "say" | "interrupt";
+  kind: CallerKind;
+  source?: "auto" | "human";
   text: string;
   t_ms: number;
   agent_speaking: boolean;
@@ -81,7 +83,7 @@ export interface SimulatorRunSummary {
   status: RunStatus;
   preset_id: string;
   preset_label: string;
-  kind: "barge_in" | "backchannel" | "steered";
+  kind: "barge_in" | "backchannel" | "steered" | "call";
   language: string;
   verdict_status: VerdictStatus | null;
   failure_reason: string | null;
@@ -89,6 +91,8 @@ export interface SimulatorRunSummary {
   stop_latency_ms: number | null;
   signal_latency_ms: number | null;
   duration_ms: number | null;
+  /** What the call tested (empty for a smooth call). */
+  tests: string[];
   /** Assisted calls only: how long the call may last, before any extension. */
   max_duration_s: number | null;
   can_manage: boolean;
@@ -106,7 +110,24 @@ export interface SimulatorRunDetail extends SimulatorRunSummary {
   caller: SimulatorCaller | null;
   audio_tracks: AudioTrack[];
   injections: SimulatorInjection[];
+  results: SimulatorResult[];
+  plan: WirePlan | null;
   ended_reason: "finished" | "idle" | "max_duration" | "hung_up" | null;
+}
+
+/** One test's outcome in a call. */
+export interface SimulatorResult {
+  test: string;
+  source: "auto" | "human";
+  status: string;
+  verified: boolean;
+  failure_reason: string | null;
+  stop_latency_ms: number | null;
+  signal_latency_ms: number | null;
+  checks: SimulatorCheck[];
+  fire_ms: number | null;
+  manual_overlap: boolean;
+  metrics: SimulatorMetrics;
 }
 
 export interface SimulatorRunList {
@@ -171,11 +192,14 @@ export async function listPresets(): Promise<SimulatorPreset[]> {
   return res.presets;
 }
 
+export async function getCatalogue(): Promise<Catalogue> {
+  return apiFetch<Catalogue>("/simulator/catalogue");
+}
+
+/** Start a call from a plan. */
 export async function createRun(payload: {
   agent_id: string;
-  preset: string;
-  language: string;
-  max_duration_s?: number;
+  plan: WirePlan;
 }): Promise<SimulatorRunSummary> {
   return apiFetch<SimulatorRunSummary>("/simulator/runs", {
     method: "POST",
@@ -202,7 +226,7 @@ export async function deleteRun(runId: string): Promise<void> {
 
 export type SimulatorCommand =
   | { type: "say"; text: string }
-  | { type: "interrupt" }
+  | { type: "interrupt"; text?: string }
   | { type: "extend"; seconds: number }
   | { type: "finish" };
 

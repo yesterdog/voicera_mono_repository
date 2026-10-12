@@ -61,13 +61,23 @@ def _not_found(exc: SimulatorRunNotFoundError) -> HTTPException:
     return HTTPException(status.HTTP_404_NOT_FOUND, str(exc))
 
 
+_LEGACY_TESTS = {"barge_in": ["barge_in"], "backchannel": ["backchannel"]}
+
+
+def _tests_of(doc: dict[str, Any]) -> list[str]:
+    """What the run tested; a run from before plans is described by its scenario."""
+    tests = doc.get("tests")
+    return list(tests) if tests is not None else list(_LEGACY_TESTS.get(str(doc.get("kind")), []))
+
+
 def _summary(doc: dict[str, Any], current_user: dict[str, Any]) -> dict[str, Any]:
     metrics = doc.get("metrics") or {}
     return {
         **{k: doc.get(k) for k in (
             "run_id", "agent_id", "agent_name", "created_by", "created_at", "started_at", "finished_at",
             "status", "preset_id", "preset_label", "kind", "language", "verdict_status", "failure_reason",
-            "error", "max_duration_s", "tests")},
+            "error", "max_duration_s")},
+        "tests": _tests_of(doc),
         "stop_latency_ms": metrics.get("stop_latency_ms"),
         "signal_latency_ms": metrics.get("signal_latency_ms"),
         "duration_ms": metrics.get("duration_ms"),

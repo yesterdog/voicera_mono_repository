@@ -11,13 +11,17 @@ export const EXTENSIONS = [
 ];
 const RUNNING_LOW_S = 30;
 
+/** Everything the caller can say: its own tests, or what a person typed. */
+export type CallerKind = "say" | "interrupt" | "barge_in" | "backchannel" | "priming";
+
 export type LiveWire =
   | { type: "started"; language?: string }
   | { type: "event"; t_ms: number; source: "bot" | "testbot"; name: string; text?: string; label?: string }
   | { type: "transcript"; t_ms: number; role: string; content: string }
   | {
       type: "injected";
-      kind: "say" | "interrupt";
+      kind: CallerKind;
+      source?: "auto" | "human";
       text: string;
       t_ms: number;
       agent_speaking: boolean;
@@ -34,7 +38,8 @@ export interface LiveLine {
   t_ms: number;
   /** null while the agent is still speaking and its transcript has not arrived. */
   text: string | null;
-  kind?: "say" | "interrupt";
+  kind?: CallerKind;
+  source?: "auto" | "human";
   /** For the caller: what the agent's speech recogniser understood. */
   heard?: string | null;
   agentSpeaking?: boolean;
@@ -99,7 +104,7 @@ export function applyLive(state: LiveState, events: LiveWire[], nowMs = 0): Live
       case "injected":
         notice = null;
         lines.push({
-          speaker: "caller", t_ms: e.t_ms, text: e.text, kind: e.kind,
+          speaker: "caller", t_ms: e.t_ms, text: e.text, kind: e.kind, source: e.source,
           agentSpeaking: e.agent_speaking, heard: null, languages: e.languages,
         });
         break;
@@ -131,6 +136,8 @@ export function endedLabel(reason: string): string {
       return "The call reached its time limit.";
     case "hung_up":
       return "The agent hung up.";
+    case "tests_complete":
+      return "The tests finished, so the call ended.";
     default:
       return "The call ended.";
   }

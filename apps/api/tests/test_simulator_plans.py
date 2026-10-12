@@ -111,3 +111,12 @@ def test_any_running_call_takes_commands_not_only_a_special_kind():
         env.db["SimulatorRuns"].update_one({"run_id": run_id}, {"$set": {"status": "running"}})
         assert env.send(run_id, {"type": "interrupt", "text": "फ़ीस कितनी है?"}).status_code == 202
         assert env.send(run_id, {"type": "interrupt", "text": "  "}).status_code == 422
+
+
+def test_a_run_from_before_plans_still_shows_what_it_tested():
+    with steer_env() as env:
+        for kind, expected in (("barge_in", ["barge_in"]), ("backchannel", ["backchannel"]), ("steered", [])):
+            run = env.seed(kind=kind)
+            env.db["SimulatorRuns"].update_one({"run_id": run["run_id"]}, {"$set": {"tests": None, "plan": None}})
+            rows = {r["run_id"]: r for r in env.client.get("/api/v1/simulator/runs").json()["runs"]}
+            assert rows[run["run_id"]]["tests"] == expected, kind

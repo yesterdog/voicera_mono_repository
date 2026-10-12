@@ -18,17 +18,16 @@ import {
   sayProblem,
   timeLeft,
 } from "@/lib/simulator-live";
-import { languageLabel, languageMixLabel } from "@/lib/simulator-view";
+import { callerLineLabel, languageLabel, languageMixLabel } from "@/lib/simulator-view";
 
 interface Props {
   run: SimulatorRunDetail;
 }
 
-/** The control room for an assisted call: watch it live, say a line, interrupt, end it. */
+/** A call in progress: watch and hear it, and step in whenever you like (say a line, barge in, add time, end it). */
 export function LiveCall({ run }: Props) {
   const { state, error: connectionError } = useLiveCall(run.run_id, true);
   const audio = useLiveAudio(run.run_id);
-  const steered = run.kind === "steered";
   const now = useNow(500);
   const remaining = state.ended ? null : timeLeft(state.time, now);
   const [text, setText] = useState("");
@@ -42,7 +41,7 @@ export function LiveCall({ run }: Props) {
     if (el) el.scrollTop = el.scrollHeight;
   }, [state.lines.length]);
 
-  const steerable = steered && run.can_manage && run.status === "running" && state.started && !state.ended;
+  const steerable = run.can_manage && run.status === "running" && state.started && !state.ended;
 
   async function send(command: SimulatorCommand) {
     setSending(true);
@@ -54,6 +53,14 @@ export function LiveCall({ run }: Props) {
     } finally {
       setSending(false);
     }
+  }
+
+  async function bargeIn() {
+    const issue = text.trim() ? sayProblem(text) : null;
+    setProblem(issue ?? "");
+    if (issue) return;
+    await send(text.trim() ? { type: "interrupt", text: text.trim() } : { type: "interrupt" });
+    setText("");
   }
 
   async function submitSay(event: FormEvent) {
@@ -156,8 +163,7 @@ export function LiveCall({ run }: Props) {
               }`}
             >
               <span className="font-mono text-[10px] uppercase tracking-[.12em] text-v-muted">
-                {line.speaker === "agent" ? "Agent" : line.kind === "interrupt" ? "Caller · interrupt" : "Caller · you"}{" "}
-                · {(line.t_ms / 1000).toFixed(1)} s
+                {line.speaker === "agent" ? "Agent" : callerLineLabel(line)} · {(line.t_ms / 1000).toFixed(1)} s
                 {languageMixLabel(line.languages) ? ` · ${languageMixLabel(line.languages)}` : ""}
               </span>
               {line.text ? (
@@ -167,7 +173,9 @@ export function LiveCall({ run }: Props) {
               )}
               {line.speaker === "caller" ? (
                 <span className="text-xs font-light text-v-muted">
-                  {line.kind === "interrupt" && !line.agentSpeaking ? "The agent was not speaking. " : ""}
+                  {(line.kind === "interrupt" || line.kind === "barge_in") && !line.agentSpeaking
+                    ? "The agent was not speaking. "
+                    : ""}
                   {line.heard ? `Agent understood: “${line.heard}”` : "Waiting to hear what the agent understood…"}
                 </span>
               ) : null}
@@ -187,13 +195,13 @@ export function LiveCall({ run }: Props) {
         </p>
       ) : null}
 
-      {steered && run.can_manage ? (
+      {run.can_manage ? (
         <>
           <form onSubmit={submitSay} className="flex flex-col gap-1.5">
             <label htmlFor="say-line" className="text-xs text-v-muted">
-              Say something as the caller ({languageLabel(run.language)})
+              Your message as the caller ({languageLabel(run.language)})
             </label>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <input
                 id="say-line"
                 value={text}
@@ -206,23 +214,25 @@ export function LiveCall({ run }: Props) {
                 lang={run.language}
                 className="min-w-0 flex-1 rounded-v-md border border-v-line bg-white px-3 py-2 text-sm disabled:bg-v-soft"
               />
+              <Button onClick={() => void bargeIn()} disabled={!steerable || sending}>
+                <Hand className="size-3.5" strokeWidth={1.9} />
+                Barge in
+              </Button>
               <Button type="submit" variant="outline" disabled={!steerable || sending || !text.trim()}>
                 <Send className="size-3.5" strokeWidth={1.9} />
                 Say it
               </Button>
             </div>
             <span className="text-xs font-light text-v-muted">
-              You can mix languages in one line: words written in another script are spoken in that language,
-              so Hindi with English words in between sounds like a person switching between them.
+              <strong className="font-medium">Barge in</strong> speaks over the agent right now, using your message
+              or, if the box is empty, a short question. <strong className="font-medium">Say it</strong> speaks your
+              message as a normal turn. You can mix languages in one line: words written in another script are spoken
+              in that language.
             </span>
             {problem ? <span className="text-xs text-v-danger">{problem}</span> : null}
           </form>
 
-          <div className="flex flex-wrap gap-2">
-            <Button onClick={() => send({ type: "interrupt" })} disabled={!steerable || sending}>
-              <Hand className="size-3.5" strokeWidth={1.9} />
-              Interrupt now
-            </Button>
+          <div className="flex flex-wrap items-center gap-2">
             {EXTENSIONS.map((extension) => (
               <Button
                 key={extension.seconds}
@@ -237,19 +247,19 @@ export function LiveCall({ run }: Props) {
             ))}
             <Button variant="outline" onClick={() => send({ type: "finish" })} disabled={!steerable || sending}>
               <PhoneOff className="size-3.5" strokeWidth={1.9} />
-              End call and verify
+              End call
             </Button>
             <span className="flex items-center gap-1.5 text-xs text-v-muted">
               <Mic className="size-3.5" strokeWidth={1.9} />
-              The last interruption is the one that gets verified.
+              Stepping in pauses the tests that have not run yet. Your last barge-in is the one that gets verified.
             </span>
           </div>
         </>
-      ) : steered ? (
+      ) : (
         <p className="text-xs text-v-muted">
-          {run.created_by} is steering this call. Only they or an admin can send commands.
+          Only {run.created_by} or an admin can step into this call.
         </p>
-      ) : null}
+      )}
     </Card>
   );
 }

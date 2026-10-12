@@ -6,23 +6,25 @@ description: A testbot that calls an agent like a telephony provider and produce
 `apps/simulator` is a test client, not a container. It connects to the runtime's simulator WebSocket, plays the part of a telephony provider's media stream, talks to any agent, and records everything. Its purpose is to check call quality: does the agent stop when the caller interrupts, how long does it take, does it recover, and what did the call sound like.
 
 <Note>
-Status: the testbot, the runtime support, the API, the background job and the **Simulator page** (`/simulator` in the app) are built and tested. A barge-in and a backchannel run have been verified against a live Hindi agent (Sarvam STT and TTS, OpenRouter LLM). Not built yet: a judge for the agent's reply, scenario files with pass/fail thresholds, and live human steering.
+Status: the testbot, the runtime support, the API, the background job and the **Simulator page** (`/simulator` in the app) are built and tested. A call is described by a plan (see *The call plan*); barge-in and backchannel tests, stepping in by hand, listening live, call length and mixed languages are built. Not built yet: a judge for the agent's reply, follow-up questions, answer accuracy, noise, telemetry, the Mash and Switcher language features, and plan files.
 </Note>
 
 ## The Simulator page
 
-Open **Simulator** in the sidebar. Press **Run simulation**, pick an agent, a scenario and the caller's language (the dropdown lists the agent's own languages first, primary first, then every other language the caller can speak, so an agent can also be tried with a caller it was not built for; choosing one the agent is not configured for shows a caution), and the run appears in the list as *Queued*, then *Running*, then with a result. It takes about 10 to 30 seconds.
+Open **Simulator** in the sidebar and press **New call**. This opens a page (there is no pop-up): pick the agent, the caller's language, the call length, and tick what to test. The language dropdown lists the agent's own languages first, then every other language the caller can speak, so an agent can also be tried with a caller it was not built for; choosing one the agent is not configured for shows a caution.
 
-**Scenarios**
+**A call is smooth by default.** With nothing ticked the caller just listens and never interrupts. Tick a test and it runs by itself during the call. Whatever you tick, you can step into the call yourself at any time (see *Stepping into a call*).
 
-| Scenario | The caller | A good agent |
+| Test | The caller | A good agent |
 | --- | --- | --- |
-| Barge-in | Interrupts the agent mid-sentence with a real question. | Stops quickly and answers. |
+| Barge-in | Interrupts the agent mid-sentence (after 2.5 s of agent speech by default; the time and the words are settings). | Stops quickly and answers. |
 | Backchannel | Makes a short acknowledging sound ("हाँ", "हो"). | Keeps going. |
+
+Each ticked test has its own result on the run page; the list shows the worst one. When all ticked tests have run, the call ends by itself. A call with nothing ticked runs to its length or until you end it.
 
 **List.** Filter by date range, who created the run, language (multi-select), result, status and agent. Rows refresh by themselves while a run is in progress.
 
-**Run detail.** A headline sentence says what happened ("The agent stopped 957 ms after the caller started talking, then replied."), with the numbers behind it: when the agent reacted, when the line went quiet, how long the reply took. The timeline shows the agent and the caller on one clock with the key moments marked, and the measured gap highlighted. Press **Play** to hear the call (both sides, or either one) and click the timeline or a line of the conversation to jump there. The conversation shows what each side said and what the agent actually understood. **Proof** lists the independent checks behind the result, and the event log lists every event.
+**Run detail.** A headline sentence says what happened ("The agent stopped 957 ms after the caller started talking, then replied."), with the numbers behind it: when the agent reacted, when the line went quiet, how long the reply took. The timeline shows the agent and the caller on one clock with the key moments marked, and the measured gap highlighted. Press **Play** to hear the call (both sides, or either one) and click the timeline or a line of the conversation to jump there. The conversation shows what each side said and what the agent actually understood. **Tests** lists each test's result with the independent checks behind it, and the event log lists every event.
 
 **Who can do what.** Everything is scoped to your organisation. Anyone in it can start and view runs. Admins and super admins can delete any run; members can delete only their own.
 
@@ -39,12 +41,13 @@ All routes are under `/api/v1/simulator`, authenticated with the user's token an
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/presets` | Available scenarios and the languages each supports. |
-| POST | `/runs` | Queue a run: `{agent_id, preset, language}`, plus `max_duration_s` (30–1800, assisted calls only; default 300) for how long the call may last. Returns 202 with the new run; 422 for a language the caller cannot speak. The agent need not be configured for the language. |
+| GET | `/catalogue` | What a plan can contain: the tests with their settings and defaults, the languages and the allowed lengths. The New call page is drawn from it. |
+| POST | `/runs` | Start a call: `{agent_id, plan}` (see *The call plan*), or an old scenario `{agent_id, preset, language}`. Returns 202 with the new run, or 422 listing every problem with the plan. |
 | GET | `/runs` | List runs, newest first. Filters: `date_from`, `date_to` (a date or an ISO timestamp, both inclusive), `created_by`, `agent_id`, `language` (repeatable), `status` (repeatable), `verdict` (repeatable), `limit`, `offset`. |
 | GET | `/runs/creators` | Who has created runs, with counts (for the filter). |
 | GET | `/runs/{run_id}` | The full run: verdict, metrics, timeline events, transcripts and waveform. `can_manage` says whether the caller may delete it. |
 | GET | `/runs/{run_id}/audio/{track}` | The recorded audio as WAV; `track` is `mixed`, `bot` or `testbot`. |
-| POST | `/runs/{run_id}/commands` | Steer a running **assisted** call: `{type: "say", text}` (at most 300 characters), `{type: "interrupt"}`, `{type: "extend", seconds}` (10–600) or `{type: "finish"}`. The creator or an admin only; 409 if the run is not a running assisted call, 429 if 20 commands are already waiting. |
+| POST | `/runs/{run_id}/commands` | Steer a running **assisted** call: `{type: "say", text}` (at most 300 characters), `{type: "interrupt"}` (optionally with `text`), `{type: "extend", seconds}` (10–600) or `{type: "finish"}`. The creator or an admin only; 409 if the run is not a running assisted call, 429 if 20 commands are already waiting. |
 | GET | `/runs/{run_id}/live?after=N` | What is happening on a queued or running call: events from position `N`, the position to ask for next, and the run's status. Anyone in the organisation can watch. |
 | POST | `/runs/{run_id}/listen-ticket` | A one-minute ticket for the audio stream of a queued or running call (409 once it has ended). The ticket names one run and carries no `sub`, so it is not a login token. |
 | WS | `/runs/{run_id}/listen?ticket=` | The call's audio, live (see *Listening live*). |
@@ -52,11 +55,30 @@ All routes are under `/api/v1/simulator`, authenticated with the user's token an
 
 Runs are stored in the `SimulatorRuns` collection and the audio in MinIO under `simulator/{org_id}/{run_id}/`. Executing a run is an ARQ job (`run_simulation`) on the existing worker.
 
-## Assisted calls (steering)
+## The call plan
 
-The **Assisted** scenario hands the caller to a person. The run page of a running call shows the conversation as it happens, a box to say a line as the caller, **Interrupt now**, and **End call and verify**.
+A call is described by a **plan**, a small document the New call page builds and the API accepts directly (`apps/simulator/plan.py` validates it and `GET /simulator/catalogue` describes everything it can hold, so the page draws its form from the catalogue and a new test needs no page code):
 
-- *Say it* speaks the typed line (Sarvam, in the run's language). *Interrupt now* speaks the scenario's interruption line. *End call and verify* stops the call and verifies the **last** interruption with the same checks as an automatic barge-in; a call with no interruption is reported as unverified ("nothing to verify"), and an interruption made while the agent was not speaking is recorded as such and does not pass.
+```json
+{
+  "version": 1,
+  "call": { "language": "hi", "length_s": 300 },
+  "behaviours": {
+    "barge_in":    { "on": true, "after_ms": 2500, "text": null },
+    "backchannel": { "on": true }
+  }
+}
+```
+
+An empty `behaviours` is a smooth call. Unknown keys and out-of-range values are refused with every problem listed, so a setting never silently does nothing. The run stores the resolved plan it ran with. The old scenarios (`preset` + `language`) are still accepted by the API and are converted to plans.
+
+Tests run in order (backchannel, then barge-in) as the agent keeps talking; if the agent's greeting is too short, the caller first asks it to say more. A line is prepared while the caller waits and is fired only while the agent can be heard, so the result measures the agent and not the caller's timing. Each test ends in a result (`pass`, `fail`, `warn`, `invalid`, `unverified` or `skipped`); the call's verdict is the worst.
+
+## Stepping into a call
+
+You can step into any call while it runs, whatever was ticked. The run page of a running call shows the conversation as it happens, a box to say a line as the caller, **Interrupt now**, and **End call and verify**.
+
+- *Say it* speaks the typed message as a normal turn. *Barge in* speaks over the agent right now, using the typed message or, with an empty box, a short question in the call's language. *End call* stops the call. Your **last** barge-in is verified with the same checks as an automatic one (it appears as "Your barge-in"); one made while the agent was not speaking is recorded as such and does not pass. **Stepping in pauses the ticked tests that have not run yet**: they are marked *skipped (you stepped into the call)*, so a test is never reported for a call you changed, and a test already being measured when you speak is marked as possibly affected. The call is not ended for being quiet unless you took part and then went quiet for two minutes.
 - Every line the person made the caller say is stored in `injections` and drawn in the conversation and the event log. The call ends when its time is up, when nobody sends a command for 120 s, or when the agent hangs up (`ended_reason`).
 - **Length.** The creator chooses the length before the call (1, 2, 5, 10, 15 or 30 minutes; 5 by default) and the live panel shows the time left, with **+1 min** and **+5 min** to add time while the call runs. A call can be at most 30 minutes long, extensions included; a longer extension is refused. The worker publishes the time remaining at the start, on every extension and every 5 s, and the page counts down locally between reports. Automatic runs end by themselves, so they have no length to set.
 - Mechanism: the API pushes commands onto a Redis list and the page polls `/live` (about every 0.7 s); the worker reads the commands through `RedisChannel` and publishes live events to a second list. Both lists expire after an hour and are deleted when the run ends. Polling was chosen over a WebSocket to keep authentication on the ordinary Bearer token; a WebSocket can replace it without changing the runner, which only sees the `CommandChannel` interface (`apps/simulator/channel.py`).

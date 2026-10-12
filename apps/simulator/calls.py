@@ -18,6 +18,7 @@ from .live import LivePump
 from .mixed_speech import speak_mixed
 from .observe import (agent_stopped, agent_utterance_ms, await_playout_end, await_reaction,
                       await_reply, await_reply_end)
+from .playout import UTTERANCE_GAP_MS
 from .plan import DEFAULT_AFTER_MS, Plan
 from .record import describe_connection_error, failed, metrics as measure, r, record_outputs
 from .session import Session
@@ -98,12 +99,16 @@ class Call:
         await self.s.wait_for(lambda: self.human_active or self.stopping or pred(), timeout=timeout)
         return not (self.human_active or self.stopping)
 
-    async def speak(self, text: str, kind: str, source: str) -> Fired:
-        s = self.s
+    async def prepare(self, text: str):
+        """Turn a line into audio ahead of time, so firing it later costs no synthesis delay."""
         try:
-            pcm, segments = await speak_mixed(self.synth, text, self.language, s.sr)
+            return await speak_mixed(self.synth, text, self.language, self.s.sr)
         except Exception as exc:
             raise SpeechFailed(str(exc) or "The caller's speech could not be synthesised.") from exc
+
+    async def send(self, prepared, text: str, kind: str, source: str) -> Fired:
+        s = self.s
+        pcm, segments = prepared
         async with self.lock:
             speaking = s.bot_speech_ms() > 0
             speech_before = s.bot_speech_ms()
@@ -116,6 +121,14 @@ class Call:
         self.doc["injections"].append(injection)
         await self._publish({"type": "injected", **injection})
         return Fired(fire=fire, end=end, pcm=pcm, speech_before=speech_before, text=text)
+
+    async def speak(self, text: str, kind: str, source: str) -> Fired:
+        return await self.send(await self.prepare(text), text, kind, source)
+
+    def audible_now(self) -> bool:
+        """Whether the agent can be heard right now, judged as the verifier will judge it: a pause between
+        sentences longer than ``UTTERANCE_GAP_MS`` is silence, whatever the agent's own events say."""
+        return self.s.playout.run_end_ms(self.s.now_ms(), UTTERANCE_GAP_MS) is not None
 
     def _note_fire(self, fired: Fired) -> None:
         self.doc["caller"].update(text=fired.text, fire_ms=r(fired.fire), end_ms=r(fired.end))
@@ -171,7 +184,7 @@ class Call:
         in, or the call is ending) or ``"failed"`` (the reason is recorded).
         """
         s, req = self.s, self.req
-        reached = lambda: s.bot_speech_ms() >= after_ms  # noqa: E731
+        reached = lambda: s.bot_speech_ms() >= after_ms and self.audible_now()  # noqa: E731
         try:
             if not await self.wait(lambda: reached() or agent_stopped(s), req.greeting_timeout_s):
                 return "paused"
@@ -220,17 +233,19 @@ class Call:
             if self.human_active or self.stopping:
                 self._skip(tests[index:])
                 return
+            line = self._line(test)
+            try:
+                prepared = await self.prepare(line)      # while the agent talks, not when it is time to speak
+            except SpeechFailed as exc:
+                self.fail(str(exc))
+                return
             state = await self.reach_speaking(self._after_ms(test))
             if state == "failed":
                 return
             if state == "paused" or self.human_active or self.stopping:
                 self._skip(tests[index:])
                 return
-            try:
-                fired = await self.speak(self._line(test), test, "auto")
-            except SpeechFailed as exc:
-                self.fail(str(exc))
-                return
+            fired = await self.send(prepared, line, test, "auto")
             self.s.events.add(fired.fire, "testbot", "barge_in_fired")
             self._note_fire(fired)
             self.results.append(await (self.observe_barge_in(fired, "barge_in", "auto")
@@ -335,6 +350,9 @@ async def run_call(req, plan: Plan, synth, s: Session, doc: Dict[str, Any],
     duration = s.now_ms()
     doc["results"] = call.results
     doc["verdict"] = overall(call.results)
-    first = next((res["metrics"] for res in call.results if res.get("metrics")), None)
-    doc["metrics"] = {**(first or {"interrupted": False}), "duration_ms": r(duration)}
+    # The headline numbers describe an interruption if there was one (they are about the agent stopping).
+    measured = [res["metrics"] for res in call.results if res.get("metrics")]
+    headline = next((m for m in measured if m.get("stop_latency_ms") is not None),
+                    measured[0] if measured else {"interrupted": False})
+    doc["metrics"] = {**headline, "duration_ms": r(duration)}
     record_outputs(s, doc, duration, req.bins)
