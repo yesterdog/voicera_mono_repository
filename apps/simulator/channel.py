@@ -19,6 +19,10 @@ class CommandChannel(Protocol):
     async def publish(self, event: Dict[str, Any]) -> None:
         """Make a live event visible to whoever is watching the run."""
 
+    # Optional: ``async def publish_audio(self, kind: str, pcm: bytes) -> None`` makes the call
+    # audible live. ``kind`` is "agent" or "caller" (PCM16 mono at the call's rate), or "clear"
+    # (empty: the agent's queued speech was cut). A channel without it is simply not listenable.
+
 
 def validate_command(command: Any) -> Optional[str]:
     """None if the command can be carried out, else why it was rejected."""

@@ -204,10 +204,10 @@ def test_a_steered_run_gets_a_channel_for_its_own_run(tmp_path):
         assert e.seen.request.preset_id == "steered"
 
 
-def test_an_automatic_run_gets_no_channel(tmp_path):
+def test_an_automatic_run_gets_a_channel_too_so_it_can_be_listened_to(tmp_path):
     with Env(tmp_path) as e:
         e.go()
-        assert e.seen.channel is None
+        assert isinstance(e.seen.channel, live.RedisChannel)
 
 
 def test_a_steered_call_cannot_outlive_the_job_timeout(tmp_path):
@@ -224,6 +224,15 @@ def test_live_data_is_cleared_when_a_steered_run_ends(tmp_path):
         asyncio.run(live.RedisChannel(e.redis, e.run["run_id"]).publish({"type": "started"}))
         e.go()
         assert e.redis.lists == {}
+
+
+def test_live_data_including_audio_is_cleared_after_an_automatic_run_too(tmp_path):
+    with Env(tmp_path) as e:
+        ch = live.RedisChannel(e.redis, e.run["run_id"])
+        asyncio.run(ch.publish_audio("agent", b"\x00\x00"))
+        asyncio.run(ch.publish({"type": "audio_format", "sample_rate": 8000, "codec": "mulaw"}))
+        e.go()
+        assert e.redis.lists == {} and e.redis.values == {}
 
 
 def test_live_data_is_cleared_even_when_the_run_crashes(tmp_path):

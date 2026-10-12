@@ -64,7 +64,9 @@ async def run_simulation(ctx: dict[str, Any], org_id: str, run_id: str) -> None:
         if steered and redis is None:
             _fail(org_id, run_id, "The live channel is unavailable, so this call cannot be steered.")
             return
-        channel = simulator_live.RedisChannel(redis, run_id) if steered else None
+        # Every run publishes its events and audio so it can be watched and heard live;
+        # only a steered run reads commands from the channel.
+        channel = simulator_live.RedisChannel(redis, run_id) if redis is not None else None
         try:
             agent_service.get_agent(org_id, run["agent_id"])
         except AgentNotFoundError:
@@ -101,7 +103,7 @@ async def run_simulation(ctx: dict[str, Any], org_id: str, run_id: str) -> None:
         logger.exception("Simulator run %s failed unexpectedly", run_id)
         _fail(org_id, run_id, _UNEXPECTED)
     finally:
-        if steered and redis is not None:
+        if redis is not None:
             try:
                 await simulator_live.clear(redis, run_id)
             except Exception:

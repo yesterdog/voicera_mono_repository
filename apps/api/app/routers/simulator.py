@@ -7,13 +7,15 @@ organisation can start and view runs; deleting follows ``simulator_service.can_m
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from datetime import timedelta
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, WebSocket, status
 from fastapi.responses import StreamingResponse
 
-from app.auth import get_current_user
+from app.auth import create_access_token, get_current_user, verify_token
 from app.models.simulator import (
     SimulatorCommand,
     SimulatorCreators,
@@ -37,6 +39,12 @@ from apps.simulator.channel import validate_command
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/simulator", tags=["simulator"])
+
+LISTEN_PURPOSE = "simulator-listen"
+LISTEN_TICKET_TTL = timedelta(seconds=60)
+LISTEN_POLL_S = 0.05       # how often new audio is looked for
+LISTEN_STATUS_S = 1.0      # how often the run's status is checked
+LISTEN_FORMAT_WAIT_S = 30.0
 
 Track = Literal["bot", "testbot", "mixed"]
 
@@ -251,3 +259,85 @@ async def delete_run(run_id: str, current_user: dict[str, Any] = Depends(get_cur
             except Exception:  # the run is gone either way; a leftover file is only storage
                 logger.warning("Could not remove simulator audio %s/%s", bucket, key, exc_info=True)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/runs/{run_id}/listen-ticket")
+async def listen_ticket(run_id: str, current_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    """A one-minute ticket to open the audio stream of a running call (a browser WebSocket cannot
+    send the Bearer header). It names one run, and has no ``sub``, so it is no login token."""
+    org_id = _require_org(current_user)
+    try:
+        doc = simulator_service.get_run(org_id, run_id)
+    except SimulatorRunNotFoundError as exc:
+        raise _not_found(exc) from exc
+    if doc.get("status") not in ("queued", "running"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "The call is not running, so there is nothing to listen to")
+    ticket = create_access_token(
+        {"uid": current_user.get("email"), "org_id": org_id, "run_id": run_id, "purpose": LISTEN_PURPOSE},
+        LISTEN_TICKET_TTL)
+    return {"ticket": ticket, "expires_in": int(LISTEN_TICKET_TTL.total_seconds())}
+
+
+def _listen_ticket_org(ticket: str, run_id: str) -> str | None:
+    payload = verify_token(ticket) if ticket else None
+    if not payload or payload.get("purpose") != LISTEN_PURPOSE or payload.get("run_id") != run_id:
+        return None
+    return payload.get("org_id") or None
+
+
+def _is_live(org_id: str, run_id: str) -> bool | None:
+    """True while the run is queued or running, False once it has ended, None if it is gone."""
+    try:
+        return simulator_service.get_run(org_id, run_id).get("status") in ("queued", "running")
+    except SimulatorRunNotFoundError:
+        return None
+
+
+@router.websocket("/runs/{run_id}/listen")
+async def listen(websocket: WebSocket, run_id: str, ticket: str = "") -> None:
+    """Stream a running call's audio: a JSON ``format`` message, then binary frames (a kind byte,
+    0 agent / 1 caller / 2 the agent's queued speech was cut, then PCM16 mono), then ``end``."""
+    org_id = _listen_ticket_org(ticket, run_id)
+    if org_id is None or _is_live(org_id, run_id) is None:
+        await websocket.close(code=1008)
+        return
+    await websocket.accept()
+    loop = asyncio.get_running_loop()
+    watcher = asyncio.create_task(websocket.receive())   # completes when the browser goes away
+    try:
+        redis = await get_arq_redis()
+        deadline = loop.time() + LISTEN_FORMAT_WAIT_S
+        fmt = await simulator_live.read_audio_format(redis, run_id)
+        while fmt is None and loop.time() < deadline and not watcher.done():
+            if not _is_live(org_id, run_id):
+                break
+            await asyncio.sleep(LISTEN_POLL_S)
+            fmt = await simulator_live.read_audio_format(redis, run_id)
+        if fmt is None:
+            await websocket.send_json({"type": "end"})
+            await websocket.close()
+            return
+        await websocket.send_json({"type": "format", **fmt})
+
+        cursor = await simulator_live.audio_position(redis, run_id)
+        next_status = loop.time() + LISTEN_STATUS_S
+        ended = False
+        while not watcher.done():
+            items, cursor = await simulator_live.read_audio(redis, run_id, cursor)
+            for kind, pcm in items:
+                await websocket.send_bytes(simulator_live.KIND_TO_BYTE[kind] + pcm)
+            if ended:
+                break
+            if loop.time() >= next_status:
+                next_status = loop.time() + LISTEN_STATUS_S
+                ended = not _is_live(org_id, run_id)
+                if ended:
+                    continue          # one more read for what arrived since, then end
+            await asyncio.sleep(LISTEN_POLL_S)
+        if not watcher.done():
+            await websocket.send_json({"type": "end"})
+            await websocket.close()
+    except Exception:
+        logger.debug("Simulator listen stream for %s closed", run_id, exc_info=True)
+    finally:
+        watcher.cancel()

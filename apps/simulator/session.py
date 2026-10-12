@@ -32,13 +32,15 @@ class Session:
                  token: Optional[str] = None, expect_codec: Optional[str] = None,
                  expect_sample_rate: Optional[int] = None, handshake_timeout: float = 5.0,
                  connect_timeout: float = 5.0, keepalive: bool = True,
-                 clock: Optional[Clock] = None):
+                 clock: Optional[Clock] = None,
+                 tap: Optional[Callable[[str, bytes], None]] = None):
         self.url, self.call_sid, self.stream_sid = url, call_sid, stream_sid
         self.token = token
         self.expect_codec, self.expect_sample_rate = expect_codec, expect_sample_rate
         self.handshake_timeout, self.connect_timeout = handshake_timeout, connect_timeout
         self.keepalive = keepalive
         self.clock = clock or Clock()
+        self._tap_fn = tap   # ("agent" | "caller" | "clear", PCM16) for live listening
         self._record_dir = record_dir or tempfile.mkdtemp(prefix="simulator-")
         # set by the handshake
         self.codec: Optional[str] = None
@@ -55,6 +57,14 @@ class Session:
         self._rx: Optional[asyncio.Task] = None
         self._ka: Optional[asyncio.Task] = None
         self._talking = False
+
+    def _tap(self, kind: str, pcm: bytes) -> None:
+        if self._tap_fn is None:
+            return
+        try:
+            self._tap_fn(kind, pcm)
+        except Exception:   # watching must never disturb the call
+            pass
 
     def now_ms(self) -> float:
         return self.clock.ms()
@@ -181,8 +191,10 @@ class Session:
                                         codec=m.codec, sample_rate=m.sample_rate)
                         continue
                     self.recorder.bot_audio(t, m.pcm)
+                    self._tap("agent", m.pcm)
                 elif m.kind == "clear":
                     self.recorder.clear(t)
+                    self._tap("clear", b"")
                     self.events.add(t, "bot", "clear_received")
                 elif m.kind == "transcript":
                     self.transcripts.append((t, m.role, m.content))
@@ -233,6 +245,7 @@ class Session:
                 t = self.now_ms()
                 await self._ws.send(protocol.media_msg(c, codec=self.codec, sample_rate=self.sr))
                 self.recorder.testbot_audio(t, c)
+                self._tap("caller", c)
             wait = (start + audio.pcm_ms(pcm, self.sr) - self.now_ms()) / 1000
             if wait > 0:
                 await asyncio.sleep(wait)

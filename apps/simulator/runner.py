@@ -25,6 +25,8 @@ SynthFn = Callable[[str, str, int], Awaitable[bytes]]  # (text, language, sample
 
 BACKCHANNEL_HOLD_S = 2.0
 TRANSCRIPT_GRACE_S = 0.8   # a turn's text is reported just after the turn ends
+MAX_AUDIO_CHUNK_BYTES = 3200   # 100 ms of 16 kHz PCM16; the unit of live audio
+PUMP_INTERVAL_S = 0.1
 _ARTIFACTS = ("bot.wav", "testbot.wav", "mixed.wav", "events.jsonl")
 _TIMELINE_EVENTS = frozenset({
     "simulator_start", "bot_started_speaking", "bot_stopped_speaking", "tts_started", "tts_stopped",
@@ -111,17 +113,27 @@ async def execute_run(req: RunRequest, synth: SynthFn,
     if preset.kind == "steered":
         doc.update(injections=[], ended_reason=None)
     req.out_dir.mkdir(parents=True, exist_ok=True)
+    pump = _LivePump(channel) if channel is not None else None
     try:
         async with Session(req.url, req.call_sid, req.call_sid, record_dir=req.out_dir,
-                           token=req.token, handshake_timeout=10.0) as s:
+                           token=req.token, handshake_timeout=10.0,
+                           tap=pump.tap if pump else None) as s:
             doc.update(provider=s.provider, codec=s.codec, sample_rate=s.sr)
-            if preset.kind == "steered":
-                await _steer(req, text, synth, s, doc, channel)
-            else:
-                await _drive(req, preset, text, trigger, synth, s, doc)
+            if pump:
+                await pump.begin(s)
+            try:
+                if preset.kind == "steered":
+                    await _steer(req, text, synth, s, doc, channel)
+                else:
+                    await _drive(req, preset, text, trigger, synth, s, doc)
+            finally:
+                if pump:
+                    await pump.stop()
     except (ConnectionError, OSError) as exc:
         if doc["error"] is None:
             _failed(doc, describe_connection_error(exc))
+    if pump:
+        await pump.finish(doc.get("ended_reason") if doc["status"] == "completed" else "failed")
     files = {n: req.out_dir / n for n in _ARTIFACTS if (req.out_dir / n).exists()}
     return RunResult(doc=doc, files=files)
 
@@ -213,38 +225,95 @@ _NO_INTERRUPTION = {
 }
 
 
-class _LivePublisher:
-    """Publishes each session event and transcript once, as it appears."""
+class _LivePump:
+    """Publishes a call as it happens: its events, transcripts and audio, each once.
 
-    def __init__(self, channel: CommandChannel, s: Session) -> None:
-        self.channel, self.s = channel, s
+    Audio taps arrive from the receive loop (synchronously), so they are buffered here and
+    sent from a background task every ``PUMP_INTERVAL_S`` in chunks of at most
+    ``MAX_AUDIO_CHUNK_BYTES``. Publishing problems never disturb the call.
+    """
+
+    def __init__(self, channel: CommandChannel) -> None:
+        self.channel = channel
+        self.s: Optional[Session] = None
+        self._buffer: List[tuple] = []
         self._events: set = set()
         self._transcripts = 0
+        self._task: Optional[asyncio.Task] = None
+        self._audio = getattr(channel, "publish_audio", None)
+
+    def tap(self, kind: str, pcm: bytes) -> None:
+        if self._audio is not None:
+            self._buffer.append((kind, pcm))
+
+    async def begin(self, s: Session) -> None:
+        self.s = s
+        await self._safely(self.channel.publish(
+            {"type": "audio_format", "sample_rate": s.sr, "codec": s.codec}))
+        await self._safely(self.channel.publish({"type": "started"}))
+        self._task = asyncio.create_task(self._loop())
+
+    async def _loop(self) -> None:
+        while True:
+            await asyncio.sleep(PUMP_INTERVAL_S)
+            await self.flush()
+
+    async def stop(self) -> None:
+        if self._task:
+            self._task.cancel()
+            try:
+                await self._task
+            except (asyncio.CancelledError, Exception):
+                pass
+            self._task = None
+        await self.flush()
+
+    async def finish(self, reason: Optional[str]) -> None:
+        await self._safely(self.channel.publish({"type": "ended", "reason": reason or "finished"}))
+
+    async def _safely(self, awaitable) -> None:
+        try:
+            await awaitable
+        except Exception:
+            pass
 
     async def flush(self) -> None:
+        if self.s is None:
+            return
         for e in list(self.s.events.events):
             if e.name in _TIMELINE_EVENTS and id(e) not in self._events:
                 self._events.add(id(e))
-                await self.channel.publish({"type": "event", **_row(e)})
+                await self._safely(self.channel.publish({"type": "event", **_row(e)}))
         while self._transcripts < len(self.s.transcripts):
             t, role, content = self.s.transcripts[self._transcripts]
             self._transcripts += 1
-            await self.channel.publish({"type": "transcript", "t_ms": _r(t), "role": role,
-                                        "content": content})
+            await self._safely(self.channel.publish(
+                {"type": "transcript", "t_ms": _r(t), "role": role, "content": content}))
+        batch, self._buffer = self._buffer, []
+        for kind, pcm in _merge(batch):
+            await self._safely(self._audio(kind, pcm))
+
+
+def _merge(frames: List[tuple]) -> List[tuple]:
+    """Join consecutive 20 ms frames of one side into chunks of at most MAX_AUDIO_CHUNK_BYTES."""
+    out: List[tuple] = []
+    for kind, pcm in frames:
+        if out and kind != "clear" and out[-1][0] == kind and len(out[-1][1]) + len(pcm) <= MAX_AUDIO_CHUNK_BYTES:
+            out[-1] = (kind, out[-1][1] + pcm)
+        else:
+            out.append((kind, pcm))
+    return out
 
 
 async def _steer(req: RunRequest, interrupt_line: str, synth: SynthFn, s: Session,
                  doc: Dict[str, Any], channel: CommandChannel) -> None:
-    live = _LivePublisher(channel, s)
     loop = asyncio.get_running_loop()
     began = loop.time()
     last_command = began
     last_interrupt = None   # (fire, end, pcm, speech_before)
     reason = None
-    await channel.publish({"type": "started", "language": req.language})
 
     while reason is None:
-        await live.flush()
         now = loop.time()
         if s.close_info is not None:
             reason = "hung_up"
@@ -295,8 +364,6 @@ async def _steer(req: RunRequest, interrupt_line: str, synth: SynthFn, s: Sessio
         duration = s.now_ms()
         _record(req, s, doc, duration, dict(_NO_INTERRUPTION),
                 {"interrupted": False, "duration_ms": _r(duration)})
-    await live.flush()
-    await channel.publish({"type": "ended", "reason": reason})
 
 
 def _agent_stopped(s: Session) -> bool:

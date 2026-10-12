@@ -86,3 +86,50 @@ def test_runs_do_not_see_each_others_data():
         await live.RedisChannel(r, "a").publish({"type": "started"})
         assert await live.read_live(r, "b", 0) == ([], 0)
     run(main())
+
+
+# ---------------- audio ----------------
+def test_audio_is_stored_with_its_kind_and_read_back_with_a_cursor():
+    async def main():
+        r = FakeRedis()
+        ch = live.RedisChannel(r, RUN)
+        await ch.publish_audio("agent", b"\x01\x02\x03\x04")
+        await ch.publish_audio("caller", b"\x05\x06")
+        await ch.publish_audio("clear", b"")
+        items, nxt = await live.read_audio(r, RUN, 0)
+        assert items == [("agent", b"\x01\x02\x03\x04"), ("caller", b"\x05\x06"), ("clear", b"")] and nxt == 3
+        items, nxt = await live.read_audio(r, RUN, 2)
+        assert items == [("clear", b"")] and nxt == 3
+        assert await live.audio_position(r, RUN) == 3
+        assert r.ttl[live.audio_key(RUN)] == live.LIVE_TTL_S
+    run(main())
+
+
+def test_the_audio_format_is_kept_for_late_listeners():
+    async def main():
+        r = FakeRedis()
+        assert await live.read_audio_format(r, RUN) is None
+        await live.RedisChannel(r, RUN).publish({"type": "audio_format", "sample_rate": 8000, "codec": "mulaw"})
+        assert await live.read_audio_format(r, RUN) == {"sample_rate": 8000, "codec": "mulaw"}
+        events, _ = await live.read_live(r, RUN, 0)
+        assert events[0]["type"] == "audio_format"
+    run(main())
+
+
+def test_an_unknown_audio_kind_is_dropped_on_read():
+    async def main():
+        r = FakeRedis()
+        await r.rpush(live.audio_key(RUN), b"\x09zz", b"")
+        assert await live.read_audio(r, RUN, 0) == ([], 2)
+    run(main())
+
+
+def test_clear_also_removes_audio_and_format():
+    async def main():
+        r = FakeRedis()
+        ch = live.RedisChannel(r, RUN)
+        await ch.publish_audio("agent", b"\x00\x00")
+        await ch.publish({"type": "audio_format", "sample_rate": 8000, "codec": "mulaw"})
+        await live.clear(r, RUN)
+        assert r.lists == {} and r.values == {}
+    run(main())

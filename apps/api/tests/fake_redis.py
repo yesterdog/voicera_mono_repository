@@ -15,10 +15,20 @@ class FakeRedis:
     def __init__(self) -> None:
         self.lists: dict[str, list[bytes]] = {}
         self.ttl: dict[str, int] = {}
+        self.values: dict[str, bytes] = {}
 
     async def rpush(self, key, *values) -> int:
         self.lists.setdefault(key, []).extend(_b(v) for v in values)
         return len(self.lists[key])
+
+    async def set(self, key, value, ex=None):
+        self.values[key] = _b(value)
+        if ex:
+            self.ttl[key] = int(ex)
+        return True
+
+    async def get(self, key):
+        return self.values.get(key)
 
     async def llen(self, key) -> int:
         return len(self.lists.get(key, []))
@@ -32,7 +42,7 @@ class FakeRedis:
         return key in self.lists
 
     async def delete(self, *keys) -> int:
-        removed = sum(1 for k in keys if self.lists.pop(k, None) is not None)
+        removed = sum(1 for k in keys if self.lists.pop(k, None) is not None or self.values.pop(k, None) is not None)
         for k in keys:
             self.ttl.pop(k, None)
         return removed
