@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from . import audio, waveform
-from .presets import resolve
+from .presets import priming_line, resolve
 from .session import HandshakeError, Session
 from .verifier import verify_backchannel, verify_barge_in
 
@@ -44,6 +44,8 @@ class RunRequest:
     greeting_timeout_s: float = 40.0
     reaction_timeout_s: float = 10.0
     reply_wait_s: float = 8.0
+    followup_grace_s: float = 1.5    # a greeting may be followed straight away by a question
+    prime_timeout_s: float = 20.0    # how long the agent gets to answer the priming line
     stop_window_ms: float = 6000.0
     bins: int = 600
 
@@ -97,7 +99,8 @@ async def execute_run(req: RunRequest, synth: SynthFn) -> RunResult:
     doc: Dict[str, Any] = {
         "status": "failed", "error": None, "provider": None, "codec": None, "sample_rate": None,
         "verdict": None, "metrics": {}, "events": [], "transcripts": [], "waveform": None,
-        "caller": {"text": text, "language": req.language, "fire_ms": None, "end_ms": None},
+        "caller": {"text": text, "language": req.language, "fire_ms": None, "end_ms": None,
+                   "primed": False},
     }
     req.out_dir.mkdir(parents=True, exist_ok=True)
     try:
@@ -114,14 +117,7 @@ async def execute_run(req: RunRequest, synth: SynthFn) -> RunResult:
 
 async def _drive(req: RunRequest, preset, text: str, trigger: int, synth: SynthFn,
                  s: Session, doc: Dict[str, Any]) -> None:
-    try:
-        await s.wait_for(lambda: s.bot_speech_ms() >= trigger, timeout=req.greeting_timeout_s)
-    except TimeoutError:
-        _failed(doc, f"The agent did not start speaking within {req.greeting_timeout_s:.0f} s, so "
-                     f"there was nothing to interrupt (it needs at least {trigger} ms of speech).")
-        return
-    except ConnectionError as exc:
-        _failed(doc, describe_connection_error(exc))
+    if not await _reach_speaking(req, trigger, synth, s, doc):
         return
 
     speech_before = s.bot_speech_ms()
@@ -179,6 +175,61 @@ async def _drive(req: RunRequest, preset, text: str, trigger: int, synth: SynthF
         "testbot": waveform.peaks(caller_pcm, s.sr, req.bins),
     }
     doc["status"] = "completed"
+
+
+def _agent_stopped(s: Session) -> bool:
+    return bool(s.events.find("bot_stopped_speaking", source="bot")) and s.bot_speech_ms() == 0
+
+
+async def _reach_speaking(req: RunRequest, trigger: int, synth: SynthFn, s: Session,
+                          doc: Dict[str, Any]) -> bool:
+    """Get the agent to the point where it has talked ``trigger`` ms and is still talking.
+
+    A short greeting ends before that. The caller then asks the agent to say more
+    (once), so there is a long answer to interrupt. Returns False after recording why
+    the run cannot go on.
+    """
+    reached = lambda: s.bot_speech_ms() >= trigger  # noqa: E731
+    try:
+        await s.wait_for(lambda: reached() or _agent_stopped(s), timeout=req.greeting_timeout_s)
+        if not reached():   # the greeting ended; give the agent a moment to carry on by itself
+            await s.wait_for(reached, timeout=req.followup_grace_s)
+        return True
+    except TimeoutError:
+        if not _agent_stopped(s):   # never started, or still talking in a way we cannot time
+            _failed(doc, f"The agent did not start speaking within {req.greeting_timeout_s:.0f} s, so "
+                         f"there was nothing to interrupt (it needs at least {trigger} ms of speech).")
+            return False
+    except ConnectionError as exc:
+        _failed(doc, describe_connection_error(exc))
+        return False
+
+    spoke_ms = _agent_utterance_ms(s)
+    try:
+        pcm = await synth(priming_line(req.language), req.language, s.sr)
+    except Exception as exc:
+        _failed(doc, str(exc) or "The caller's speech could not be synthesised.")
+        return False
+    await s.send_audio(pcm, label="priming")
+    doc["caller"]["primed"] = True
+    try:
+        await s.wait_for(reached, timeout=req.prime_timeout_s)
+        return True
+    except TimeoutError:
+        _failed(doc, f"The agent's greeting lasted {spoke_ms:.0f} ms, shorter than the {trigger} ms "
+                     f"needed to interrupt it. The caller asked it to say more, but it did not "
+                     f"speak for {trigger} ms within {req.prime_timeout_s:.0f} s.")
+    except ConnectionError as exc:
+        _failed(doc, describe_connection_error(exc))
+    return False
+
+
+def _agent_utterance_ms(s: Session) -> float:
+    started = s.events.find("bot_started_speaking", source="bot")
+    stopped = s.events.find("bot_stopped_speaking", source="bot")
+    if not started or not stopped:
+        return 0.0
+    return max(0.0, stopped[-1].t_ms - started[-1].t_ms)
 
 
 async def _await_reaction(s: Session, fire: float, timeout_s: float):

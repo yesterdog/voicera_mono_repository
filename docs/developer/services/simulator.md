@@ -129,6 +129,8 @@ The result also carries `signal_latency_ms` (the caller starts talking until the
 
 When the agent gives no signal at all, a reply cannot be told apart from a phrase pause, so the verdict assumes a reply takes longer than 600 ms to start. A real STT, LLM and TTS round trip comfortably does.
 
+The caller interrupts once the agent has spoken for the preset's `trigger_after_ms` (2.5 s). If the agent's greeting ends sooner, the caller first asks it to say more (a fixed line per language, shown as `caller.primed` in the result), then interrupts the longer answer. If the agent still does not speak long enough, the run fails and the error gives the greeting length and the time needed.
+
 A short backchannel ("hmm") is run as a negative control: the agent must not stop. If the agent has `ignore_user_speech_before_greeting` enabled, a barge-in during the greeting is reported as a warning, not a failure.
 
 ## Behaving like a phone line

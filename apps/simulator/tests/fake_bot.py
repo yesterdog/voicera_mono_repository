@@ -18,7 +18,7 @@ class FakeBot:
                  send_clear=True, send_events=True, reply_ms=300,
                  wire="mulaw", sample_rate=None, handshake=True, announce=None,
                  pause_ms=0, phrase_ms=0, close_after_handshake=None, extra_events=(),
-                 transcript_after_audio=False):
+                 transcript_after_audio=False, answer_ms=0):
         self.speak_ms, self.interruptible = speak_ms, interruptible
         self.min_interrupt_ms, self.send_clear = min_interrupt_ms, send_clear
         self.send_events, self.reply_ms = send_events, reply_ms
@@ -29,6 +29,7 @@ class FakeBot:
         self.pause_ms, self.phrase_ms = pause_ms, phrase_ms  # natural phrase pauses inside one utterance
         self.close_after_handshake = close_after_handshake  # (code, reason)
         self.transcript_after_audio = transcript_after_audio  # real turns report text when they end
+        self.answer_ms = answer_ms    # if >0: a caller who speaks after the greeting ended gets a long answer
         self.extra_events = list(extra_events)  # raw bot_event payloads sent after the handshake
         self.received_ms = 0.0        # non-silent caller audio only
         self.received_total_ms = 0.0  # everything, including keepalive silence
@@ -86,6 +87,8 @@ class FakeBot:
         self.got_start = first["start"]
         self._stop = False
         self._interrupted = False
+        self._answered = False
+        self._answer_speaking = False
         if self.handshake:
             hello = {"event": "simulator_start", "server_t_ms": 0.0, "observer": True,
                      "provider": "vobiz", "codec": self.wire, "sample_rate": self.sr}
@@ -112,7 +115,11 @@ class FakeBot:
                 if not audio.is_silent(pcm):
                     self.received_ms += ms
                 loud = loud + ms if not audio.is_silent(pcm) else 0.0
-                if (self.interruptible and not self._interrupted and not speaker.done()
+                if (self.answer_ms and speaker.done() and not self._answered and loud > 0):
+                    self._answered = True
+                    speaker = asyncio.create_task(self._answer(ws))
+                elif (self.interruptible and not self._interrupted and not speaker.done()
+                        and (not self._answered or self._answer_speaking)
                         and loud > 0 and loud >= self.min_interrupt_ms):  # silence never interrupts
                     self._interrupted = True
                     self._stop = True
@@ -128,6 +135,14 @@ class FakeBot:
     async def _speak(self, ws):
         await self._ev(ws, "bot_started_speaking")
         await self._send_frames(ws, self.speak_ms)
+        if not self._stop:
+            await self._ev(ws, "bot_stopped_speaking")
+
+    async def _answer(self, ws):
+        await asyncio.sleep(0.5)
+        await self._ev(ws, "bot_started_speaking")
+        self._answer_speaking = True
+        await self._send_frames(ws, self.answer_ms)
         if not self._stop:
             await self._ev(ws, "bot_stopped_speaking")
 

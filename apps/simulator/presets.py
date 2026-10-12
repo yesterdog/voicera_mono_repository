@@ -59,6 +59,21 @@ _PRESETS: Tuple[Preset, ...] = (
 )
 
 
+# Said when the agent's greeting is too short to interrupt: asks it to say more, so
+# there is a long answer to barge in on. Not part of the check itself.
+_PRIMING_LINES: Dict[str, str] = {
+    "hi": "जी, कृपया मुझे विस्तार से बताइए।",
+    "mr": "हो, कृपया मला सविस्तर सांगा.",
+}
+
+
+def priming_line(language: str) -> str:
+    line = _PRIMING_LINES.get(language)
+    if not line:
+        raise UnknownLanguage(f"no priming line for language {language!r}")
+    return line
+
+
 def list_presets() -> List[Preset]:
     return list(_PRESETS)
 

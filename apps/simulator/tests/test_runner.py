@@ -169,3 +169,37 @@ def test_a_reply_that_never_ends_does_not_hang_the_run(tmp_path):
                    reply_wait_s=1.5)
     assert result.doc["status"] == "completed"
     assert result.doc["metrics"]["duration_ms"] < 12000
+
+
+# ---- a greeting too short to interrupt -------------------------------------
+
+def test_a_greeting_shorter_than_the_trigger_is_primed_with_a_question_then_interrupted(tmp_path):
+    result, bot = go(dict(speak_ms=900, answer_ms=4000), tmp_path, trigger_after_ms=1500,
+                     followup_grace_s=0.4, prime_timeout_s=5)
+    doc = result.doc
+    assert doc["status"] == "completed", doc["error"]
+    assert doc["caller"]["primed"] is True
+    assert doc["verdict"]["status"] == "pass", doc["verdict"]
+    assert bot.received_ms == pytest.approx(600, abs=60)           # priming line + the interruption
+    assert doc["metrics"]["agent_speech_before_ms"] >= 1500
+
+
+def test_a_long_enough_greeting_is_not_primed(tmp_path):
+    result, bot = go(dict(speak_ms=4000), tmp_path)
+    assert result.doc["caller"]["primed"] is False
+    assert bot.received_ms == pytest.approx(300, abs=40)           # only the interruption
+
+
+def test_a_short_greeting_and_a_silent_agent_say_what_happened(tmp_path):
+    result, _ = go(dict(speak_ms=900), tmp_path, trigger_after_ms=1500, followup_grace_s=0.3,
+                   prime_timeout_s=1.0)
+    doc = result.doc
+    assert doc["status"] == "failed" and doc["verdict"] is None
+    assert "did not start speaking" not in doc["error"]
+    assert "1500" in doc["error"] and "asked" in doc["error"]
+
+
+def test_the_priming_line_exists_for_every_language():
+    from apps.simulator.presets import LANGUAGES, priming_line
+    for lang in LANGUAGES:
+        assert len(priming_line(lang)) > 5
