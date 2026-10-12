@@ -14,6 +14,7 @@ from typing import Any, Iterable
 
 from app.database import get_database
 from app.database_init import ROLE_ADMIN, ROLE_SUPER_ADMIN
+from apps.simulator.plan import Plan, plan_for_preset
 from apps.simulator.presets import get_preset
 
 logger = logging.getLogger(__name__)
@@ -74,11 +75,18 @@ def create_run(
     *,
     agent_id: str,
     agent_name: str,
-    preset_id: str,
-    language: str,
+    plan: Plan | None = None,
+    preset_id: str | None = None,
+    language: str | None = None,
     max_duration_s: int | None = None,
 ) -> dict[str, Any]:
-    preset = get_preset(preset_id)
+    """Queue a run of ``plan``; or of an old scenario (``preset_id`` + ``language``), which is a plan."""
+    if plan is None:
+        if not (preset_id and language):
+            raise ValueError("a run needs a plan, or a preset_id and a language")
+        plan = plan_for_preset(preset_id, language, max_duration_s)
+    preset = get_preset(preset_id or "call")
+    legacy_auto = preset_id is not None and preset.kind in ("barge_in", "backchannel")
     doc: dict[str, Any] = {
         "run_id": uuid.uuid4().hex,
         "org_id": org_id,
@@ -92,8 +100,11 @@ def create_run(
         "preset_id": preset.id,
         "preset_label": preset.label,
         "kind": preset.kind,
-        "language": language,
-        "max_duration_s": (max_duration_s or DEFAULT_CALL_S) if preset.kind == "steered" else None,
+        "language": plan.language,
+        "max_duration_s": None if legacy_auto else plan.length_s,
+        "plan": plan.to_dict(),
+        "tests": plan.enabled_tests(),
+        "results": [],
         "verdict_status": None,
         "failure_reason": None,
         "error": None,
@@ -206,6 +217,7 @@ def complete_run(
             "waveform": result.get("waveform"),
             "caller": result.get("caller"),
             "injections": result.get("injections") or [],
+            "results": result.get("results") or [],
             "ended_reason": result.get("ended_reason"),
             "artifacts": artifacts,
             "finished_at": now_iso(),

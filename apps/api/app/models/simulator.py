@@ -10,9 +10,12 @@ from apps.simulator.channel import MAX_CALL_S, MIN_CALL_S
 
 
 class SimulatorRunCreate(BaseModel):
+    """Start a call from a ``plan`` (see ``apps/simulator/plan.py``), or from an old scenario."""
+
     agent_id: str = Field(min_length=1)
-    preset: str = Field(min_length=1)
-    language: str = Field(min_length=1)
+    plan: Optional[dict[str, Any]] = None
+    preset: Optional[str] = Field(None, min_length=1)
+    language: Optional[str] = Field(None, min_length=1)
     # Assisted calls only: how long the call may last (it can be extended while it runs).
     max_duration_s: Optional[StrictInt] = Field(None, ge=MIN_CALL_S, le=MAX_CALL_S)
 
@@ -41,6 +44,7 @@ class SimulatorRunSummary(BaseModel):
     signal_latency_ms: Optional[float] = None
     duration_ms: Optional[float] = None
     max_duration_s: Optional[int] = None
+    tests: list[str] = Field(default_factory=list)
     can_manage: bool = False
 
 
@@ -56,6 +60,8 @@ class SimulatorRunDetail(SimulatorRunSummary):
     caller: Optional[dict[str, Any]] = None
     audio_tracks: list[str] = Field(default_factory=list)
     injections: list[dict[str, Any]] = Field(default_factory=list)
+    results: list[dict[str, Any]] = Field(default_factory=list)
+    plan: Optional[dict[str, Any]] = None
     ended_reason: Optional[str] = None
 
 

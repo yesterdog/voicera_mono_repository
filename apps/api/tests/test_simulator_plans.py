@@ -1,0 +1,113 @@
+"""Starting a call from a plan: validation, snapshot, summary, and the old scenarios as plans."""
+from __future__ import annotations
+
+import pytest
+
+from app.services import simulator_service as svc
+from tests.test_simulator_steering_routes import ORG, SteerEnv, steer_env
+
+
+def start(env, plan, **extra):
+    return env.client.post("/api/v1/simulator/runs", json={"agent_id": "ag1", "plan": plan, **extra})
+
+
+BARGE = {"call": {"language": "hi"}, "behaviours": {"barge_in": {"on": True}}}
+
+
+def stored(env, run_id):
+    return env.db["SimulatorRuns"].find_one({"run_id": run_id})
+
+
+def test_a_run_is_started_from_a_plan():
+    with steer_env() as env:
+        res = start(env, {"call": {"language": "mr", "length_s": 120},
+                          "behaviours": {"barge_in": {"on": True}, "backchannel": {"on": True}}})
+        assert res.status_code == 202, res.text
+        body = res.json()
+        assert body["tests"] == ["backchannel", "barge_in"] and body["language"] == "mr"
+        assert body["kind"] == "call" and body["preset_label"] == "Call" and body["max_duration_s"] == 120
+        env.enqueue.assert_awaited_once()
+
+
+def test_the_run_keeps_the_resolved_plan_it_will_run_with():
+    with steer_env() as env:
+        run_id = start(env, BARGE).json()["run_id"]
+        doc = stored(env, run_id)
+        assert doc["plan"] == {
+            "version": 1, "call": {"language": "hi", "length_s": 300},
+            "behaviours": {"barge_in": {"on": True, "after_ms": 2500, "text": None}}}
+        assert doc["tests"] == ["barge_in"]
+        detail = env.client.get(f"/api/v1/simulator/runs/{run_id}").json()
+        assert detail["plan"] == doc["plan"] and detail["results"] == []
+
+
+def test_a_plan_with_nothing_ticked_is_a_smooth_call():
+    with steer_env() as env:
+        res = start(env, {"call": {"language": "hi"}})
+        assert res.status_code == 202 and res.json()["tests"] == []
+
+
+@pytest.mark.parametrize("plan,fragment", [
+    ({}, "call"),
+    ({"call": {"language": "xx"}}, "language"),
+    ({"call": {"language": "hi", "length_s": 5}}, "length_s"),
+    ({"call": {"language": "hi"}, "behaviours": {"noise": {"on": True}}}, "noise"),
+    ({"call": {"language": "hi"}, "behaviours": {"barge_in": {"on": True, "after_ms": 5}}}, "after_ms"),
+])
+def test_an_invalid_plan_is_422_and_says_what_is_wrong(plan, fragment):
+    with steer_env() as env:
+        res = start(env, plan)
+        assert res.status_code == 422
+        messages = " ".join(item["msg"] for item in res.json()["detail"])
+        assert fragment in messages
+        assert env.db["SimulatorRuns"].count_documents({}) == 0
+
+
+def test_a_run_needs_a_plan_or_an_old_scenario_but_not_both():
+    with steer_env() as env:
+        url = "/api/v1/simulator/runs"
+        assert env.client.post(url, json={"agent_id": "ag1"}).status_code == 422
+        both = env.client.post(url, json={"agent_id": "ag1", "plan": BARGE, "preset": "barge_in", "language": "hi"})
+        assert both.status_code == 422
+
+
+def test_an_old_scenario_becomes_a_plan():
+    with steer_env() as env:
+        res = env.client.post("/api/v1/simulator/runs", json={"agent_id": "ag1", "preset": "backchannel",
+                                                             "language": "hi"})
+        assert res.status_code == 202
+        doc = stored(env, res.json()["run_id"])
+        assert doc["plan"]["behaviours"] == {"backchannel": {"on": True}} and doc["tests"] == ["backchannel"]
+        assert res.json()["preset_label"].startswith("Backchannel")
+
+
+def test_the_list_shows_which_tests_each_run_had():
+    with steer_env() as env:
+        start(env, BARGE)
+        start(env, {"call": {"language": "hi"}})
+        rows = env.client.get("/api/v1/simulator/runs").json()["runs"]
+        assert sorted(tuple(r["tests"]) for r in rows) == [(), ("barge_in",)]
+
+
+def test_the_catalogue_describes_the_tests_for_the_create_page():
+    with steer_env() as env:
+        body = env.client.get("/api/v1/simulator/catalogue").json()
+        assert [t["id"] for t in body["tests"]] == ["barge_in", "backchannel"]
+        assert body["call"]["length_s"]["default"] == 300 and "hi" in body["call"]["languages"]
+
+
+def test_the_results_of_a_finished_call_are_returned():
+    with steer_env() as env:
+        run_id = start(env, BARGE).json()["run_id"]
+        results = [{"test": "barge_in", "status": "pass", "source": "auto", "checks": []}]
+        env.db["SimulatorRuns"].update_one({"run_id": run_id}, {"$set": {"results": results, "status": "completed"}})
+        detail = env.client.get(f"/api/v1/simulator/runs/{run_id}").json()
+        assert detail["results"] == results
+
+
+def test_any_running_call_takes_commands_not_only_a_special_kind():
+    with steer_env() as env:
+        run_id = start(env, BARGE).json()["run_id"]
+        env.db["SimulatorRuns"].update_one({"run_id": run_id}, {"$set": {"status": "running"}})
+        assert env.send(run_id, {"type": "interrupt", "text": "फ़ीस कितनी है?"}).status_code == 202
+        assert env.send(run_id, {"type": "interrupt", "text": "  "}).status_code == 422

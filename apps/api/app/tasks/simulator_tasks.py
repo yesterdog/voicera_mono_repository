@@ -13,6 +13,7 @@ from app.services.agent_service import AgentNotFoundError
 from app.services.simulator_service import SimulatorRunNotFoundError
 from app.storage.minio_client import MinIOStorage
 from apps.simulator.caller_speech import sarvam_tts
+from apps.simulator.plan import parse_plan
 from apps.simulator.runner import RunRequest, execute_run
 from apps.simulator.session import simulator_url
 
@@ -86,6 +87,7 @@ async def run_simulation(ctx: dict[str, Any], org_id: str, run_id: str) -> None:
             result = await execute_run(
                 RunRequest(
                     url=simulator_url(settings.SIMULATOR_RUNTIME_URL, org_id, run["agent_id"]),
+                    plan=parse_plan(run["plan"]) if run.get("plan") else None,
                     preset_id=run["preset_id"], language=run["language"], out_dir=Path(tmp),
                     token=settings.SIMULATOR_TOKEN or None, call_sid=run_id,
                     max_duration_s=run.get("max_duration_s") or simulator_service.DEFAULT_CALL_S),

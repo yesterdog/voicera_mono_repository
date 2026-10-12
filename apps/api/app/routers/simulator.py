@@ -33,6 +33,7 @@ from app.storage.minio_client import MinIOStorage
 from app.storage.minio_stream import stream_minio_object
 from app.tasks.arq import enqueue_job, get_arq_redis
 from app.tasks.function_names import FunctionNames
+from apps.simulator import plan as plan_mod
 from apps.simulator import presets as presets_mod
 from apps.simulator.channel import validate_command
 
@@ -66,7 +67,7 @@ def _summary(doc: dict[str, Any], current_user: dict[str, Any]) -> dict[str, Any
         **{k: doc.get(k) for k in (
             "run_id", "agent_id", "agent_name", "created_by", "created_at", "started_at", "finished_at",
             "status", "preset_id", "preset_label", "kind", "language", "verdict_status", "failure_reason",
-            "error", "max_duration_s")},
+            "error", "max_duration_s", "tests")},
         "stop_latency_ms": metrics.get("stop_latency_ms"),
         "signal_latency_ms": metrics.get("signal_latency_ms"),
         "duration_ms": metrics.get("duration_ms"),
@@ -79,19 +80,37 @@ async def list_presets(_user: dict[str, Any] = Depends(get_current_user)) -> dic
     return {"presets": [p.to_dict() for p in presets_mod.list_presets()]}
 
 
+@router.get("/catalogue")
+async def get_catalogue(_user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
+    """What a plan can contain: the tests, their settings and defaults, the languages and lengths."""
+    return plan_mod.catalogue()
+
+
 @router.post("/runs", response_model=SimulatorRunSummary, status_code=status.HTTP_202_ACCEPTED)
 async def create_run(
     body: SimulatorRunCreate,
     current_user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Queue a simulated call against one of the organisation's agents."""
+    """Queue a simulated call against one of the organisation's agents, from a plan or an old scenario."""
     org_id = _require_org(current_user)
-    try:
-        preset = presets_mod.resolve(body.preset, body.language)[0]
-    except (presets_mod.UnknownPreset, presets_mod.UnknownLanguage) as exc:
-        raise HTTPException(422, str(exc)) from exc
-    if body.max_duration_s is not None and preset.kind != "steered":
-        raise HTTPException(422, "Only assisted calls have a length to set: automatic runs end by themselves")
+    legacy_preset = None
+    if body.plan is not None:
+        if body.preset or body.language or body.max_duration_s is not None:
+            raise HTTPException(422, "Give a plan, or an old scenario (preset and language), not both")
+        try:
+            plan = plan_mod.parse_plan(body.plan)
+        except plan_mod.PlanError as exc:
+            raise HTTPException(422, [{"msg": problem} for problem in exc.problems]) from exc
+    else:
+        if not (body.preset and body.language):
+            raise HTTPException(422, "A run needs a plan (or, for an old scenario, a preset and a language)")
+        try:
+            legacy_preset = presets_mod.resolve(body.preset, body.language)[0]
+        except (presets_mod.UnknownPreset, presets_mod.UnknownLanguage) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if body.max_duration_s is not None and legacy_preset.kind != "steered":
+            raise HTTPException(422, "Only assisted calls have a length to set: automatic runs end by themselves")
+        plan = plan_mod.plan_for_preset(body.preset, body.language, body.max_duration_s)
     try:
         agent = agent_service.get_agent(org_id, body.agent_id)
     except AgentNotFoundError as exc:
@@ -101,8 +120,7 @@ async def create_run(
 
     run = simulator_service.create_run(
         org_id, str(current_user["email"]), agent_id=body.agent_id,
-        agent_name=str(agent.get("name") or body.agent_id), preset_id=body.preset, language=body.language,
-        max_duration_s=body.max_duration_s)
+        agent_name=str(agent.get("name") or body.agent_id), plan=plan, preset_id=body.preset)
     try:
         await enqueue_job(FunctionNames.RUN_SIMULATION, org_id, run["run_id"])
     except Exception as exc:
@@ -157,6 +175,8 @@ async def get_run(run_id: str, current_user: dict[str, Any] = Depends(get_curren
         "transcripts": doc.get("transcripts") or [],
         "audio_tracks": sorted(t for t in keys if t in ("bot", "testbot", "mixed")),
         "injections": doc.get("injections") or [],
+        "results": doc.get("results") or [],
+        "plan": doc.get("plan"),
         "ended_reason": doc.get("ended_reason"),
     }
 
@@ -172,16 +192,14 @@ async def send_command(
     body: SimulatorCommand,
     current_user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, str]:
-    """Tell the simulated caller of a running, steered call what to do (the creator or an admin)."""
+    """Tell the simulated caller of a running call what to do (the creator or an admin)."""
     org_id = _require_org(current_user)
     try:
         doc = simulator_service.get_run(org_id, run_id)
     except SimulatorRunNotFoundError as exc:
         raise _not_found(exc) from exc
     if not simulator_service.can_manage(current_user, doc):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the creator or an admin can steer this call")
-    if doc.get("kind") != "steered":
-        raise HTTPException(status.HTTP_409_CONFLICT, "This run is automatic: only assisted runs can be steered")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the creator or an admin can step into this call")
     if doc.get("status") != "running":
         raise HTTPException(status.HTTP_409_CONFLICT, "The call is not running, so it cannot take commands")
     command = body.model_dump(exclude_none=True)

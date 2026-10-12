@@ -80,11 +80,10 @@ def test_only_a_running_call_takes_commands(status):
         assert res.status_code == 409 and "running" in res.json()["detail"]
 
 
-def test_an_automatic_run_cannot_be_steered():
+def test_a_call_started_with_tests_can_still_be_stepped_into():
     with steer_env() as env:
         run = env.seed(status="running")
-        res = env.send(run["run_id"], {"type": "interrupt"})
-        assert res.status_code == 409 and "steer" in res.json()["detail"]
+        assert env.send(run["run_id"], {"type": "interrupt"}).status_code == 202
 
 
 @pytest.mark.parametrize("body", [

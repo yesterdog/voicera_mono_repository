@@ -72,6 +72,15 @@ _PRESETS: Tuple[Preset, ...] = (
         trigger_after_ms=2500,
     ),
     Preset(
+        id="call",
+        label="Call",
+        description="A call to your agent. By default the caller just listens; tick what to test, and "
+                    "step in by hand at any time.",
+        kind="call",
+        utterances=_INTERRUPTION,
+        trigger_after_ms=0,
+    ),
+    Preset(
         id="steered",
         label="Assisted (you steer the caller)",
         description="You decide what the caller says and when to interrupt, while the call is live. "
