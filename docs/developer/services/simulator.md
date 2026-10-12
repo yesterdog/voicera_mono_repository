@@ -46,6 +46,8 @@ All routes are under `/api/v1/simulator`, authenticated with the user's token an
 | GET | `/runs/{run_id}/audio/{track}` | The recorded audio as WAV; `track` is `mixed`, `bot` or `testbot`. |
 | POST | `/runs/{run_id}/commands` | Steer a running **assisted** call: `{type: "say", text}` (at most 300 characters), `{type: "interrupt"}` or `{type: "finish"}`. The creator or an admin only; 409 if the run is not a running assisted call, 429 if 20 commands are already waiting. |
 | GET | `/runs/{run_id}/live?after=N` | What is happening on a queued or running call: events from position `N`, the position to ask for next, and the run's status. Anyone in the organisation can watch. |
+| POST | `/runs/{run_id}/listen-ticket` | A one-minute ticket for the audio stream of a queued or running call (409 once it has ended). The ticket names one run and carries no `sub`, so it is not a login token. |
+| WS | `/runs/{run_id}/listen?ticket=` | The call's audio, live (see *Listening live*). |
 | DELETE | `/runs/{run_id}` | Delete a run and its stored audio. Admins: any run. Members: their own. |
 
 Runs are stored in the `SimulatorRuns` collection and the audio in MinIO under `simulator/{org_id}/{run_id}/`. Executing a run is an ARQ job (`run_simulation`) on the existing worker.
@@ -57,6 +59,15 @@ The **Assisted** scenario hands the caller to a person. The run page of a runnin
 - *Say it* speaks the typed line (Sarvam, in the run's language). *Interrupt now* speaks the scenario's interruption line. *End call and verify* stops the call and verifies the **last** interruption with the same checks as an automatic barge-in; a call with no interruption is reported as unverified ("nothing to verify"), and an interruption made while the agent was not speaking is recorded as such and does not pass.
 - Every line the person made the caller say is stored in `injections` and drawn in the conversation and the event log. The call also ends when nobody sends a command for 120 s, after 600 s, or when the agent hangs up (`ended_reason`).
 - Mechanism: the API pushes commands onto a Redis list and the page polls `/live` (about every 0.7 s); the worker reads the commands through `RedisChannel` and publishes live events to a second list. Both lists expire after an hour and are deleted when the run ends. Polling was chosen over a WebSocket to keep authentication on the ordinary Bearer token; a WebSocket can replace it without changing the runner, which only sees the `CommandChannel` interface (`apps/simulator/channel.py`).
+
+## Listening live
+
+Any queued or running call — automatic or assisted — can be heard from its run page with **Listen live**, with the agent and the caller switchable separately. You hear about a second behind the call.
+
+- The worker publishes both sides' audio (PCM16 mono at the call's rate, in chunks of at most 100 ms) to a Redis list, and the API streams it over a WebSocket: a JSON `format` message, then binary frames (one kind byte — 0 agent, 1 caller, 2 the agent's queued speech was cut — followed by PCM), then `end`. A listener hears the call from the moment it connects; nothing is replayed.
+- The browser plays each side as a queue, like a phone's speaker: the agent's audio arrives faster than real time and waits its turn; when the agent is interrupted the queue is dropped (`clear`) so you hear the line go quiet when the caller would. Pure scheduling logic: `frontend/src/lib/live-audio.ts`.
+- A WebSocket cannot send the Bearer header, so the page first asks for a ticket and opens the stream with it. The same-origin `/api/v1/…` path works through the Next.js proxy; if the API is on another host, set `NEXT_PUBLIC_API_URL` to its absolute URL.
+- Audio lists expire after an hour and are deleted when the run ends. Anyone in the organisation can listen.
 
 ## How it fits together
 
@@ -159,7 +170,8 @@ Run from the repository root. The suite covers the codec (checked against the st
 
 - A judge for the agent's reply. The result says plainly that the reply is "not judged yet"; the page shows what the agent said so you can read it.
 - Scenario files with expected answers and pass/fail thresholds, and a scheduled or CI regression run.
-- Manual mode (the person drives every caller turn, with no automatic caller), and steering over a WebSocket rather than polling.
+- Manual mode (the person drives every caller turn, with no automatic caller), and steering over a WebSocket rather than polling (the audio already uses a WebSocket).
+- Audible playback in a real browser tab is unverified in automated runs: the stream was checked end to end through the Next.js proxy, but a hidden automation tab never decodes audio.
 - After *End call and verify*, the agent's final reply is waited for at most 8 s, so a very long reply can be missing its transcript (it was visible live).
 - A broad set of live-agent runs. Barge-in and backchannel have been run against a real Hindi agent; VAD-only interruption (`interruption_min_words=0`), the greeting guard and Marathi have not.
 - The `vi` provider's wire protocol, and the browser protobuf/RTVI protocol (browser agents are driven over a telephony wire format instead).

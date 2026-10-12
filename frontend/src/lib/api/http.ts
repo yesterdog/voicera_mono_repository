@@ -4,6 +4,9 @@ import { clearSession, getAccessToken } from "@/lib/auth-storage";
 // Override only if the browser must call the API on a different host.
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "/api/v1";
 
+/** The API's base URL as configured (relative by default), for building WebSocket URLs. */
+export const API_BASE_URL = API_BASE;
+
 export class ApiError extends Error {
   status: number;
 

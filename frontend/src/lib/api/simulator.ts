@@ -1,4 +1,5 @@
-import { apiFetch, apiFetchBlob } from "@/lib/api/http";
+import { API_BASE_URL, apiFetch, apiFetchBlob } from "@/lib/api/http";
+import { socketUrl } from "@/lib/live-audio";
 import type { LiveWire } from "@/lib/simulator-live";
 
 export type RunStatus = "queued" | "running" | "completed" | "failed";
@@ -212,6 +213,18 @@ export async function sendCommand(runId: string, command: SimulatorCommand): Pro
 /** What has happened on a call since position ``after``. */
 export async function getLive(runId: string, after: number): Promise<SimulatorLiveBatch> {
   return apiFetch<SimulatorLiveBatch>(`/simulator/runs/${encodeURIComponent(runId)}/live?after=${after}`);
+}
+
+/** A one-minute ticket for the audio stream of a running call, and the URL to open with it. */
+export async function openListenSocket(runId: string): Promise<WebSocket> {
+  const { ticket } = await apiFetch<{ ticket: string }>(
+    `/simulator/runs/${encodeURIComponent(runId)}/listen-ticket`,
+    { method: "POST" },
+  );
+  const path = `/simulator/runs/${encodeURIComponent(runId)}/listen?ticket=${encodeURIComponent(ticket)}`;
+  const socket = new WebSocket(socketUrl(API_BASE_URL, path, window.location));
+  socket.binaryType = "arraybuffer";
+  return socket;
 }
 
 /** The recorded audio needs the Bearer token, so it is fetched as a blob for an <audio> element. */

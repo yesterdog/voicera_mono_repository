@@ -204,7 +204,7 @@ export function RunDetail({ runId, onNotify }: Props) {
         </p>
       </Card>
 
-      {run.kind === "steered" && active ? <LiveCall run={run} /> : null}
+      {active ? <LiveCall run={run} /> : null}
 
       {run.status === "completed" ? (
         <>

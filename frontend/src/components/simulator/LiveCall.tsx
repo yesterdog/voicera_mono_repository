@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Hand, Mic, PhoneOff, Send } from "lucide-react";
+import { Hand, Headphones, Mic, PhoneOff, Send, Square } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Spinner } from "@/components/ui/Spinner";
+import { useLiveAudio } from "@/hooks/useLiveAudio";
 import { useLiveCall } from "@/hooks/useLiveCall";
 import { sendCommand, type SimulatorCommand, type SimulatorRunDetail } from "@/lib/api/simulator";
 import { endedLabel, sayProblem } from "@/lib/simulator-live";
@@ -16,6 +17,8 @@ interface Props {
 /** The control room for an assisted call: watch it live, say a line, interrupt, end it. */
 export function LiveCall({ run }: Props) {
   const { state, error: connectionError } = useLiveCall(run.run_id, true);
+  const audio = useLiveAudio(run.run_id);
+  const steered = run.kind === "steered";
   const [text, setText] = useState("");
   const [problem, setProblem] = useState("");
   const [sending, setSending] = useState(false);
@@ -27,7 +30,7 @@ export function LiveCall({ run }: Props) {
     if (el) el.scrollTop = el.scrollHeight;
   }, [state.lines.length]);
 
-  const steerable = run.can_manage && run.status === "running" && state.started && !state.ended;
+  const steerable = steered && run.can_manage && run.status === "running" && state.started && !state.ended;
 
   async function send(command: SimulatorCommand) {
     setSending(true);
@@ -76,6 +79,41 @@ export function LiveCall({ run }: Props) {
         </span>
       </div>
 
+      <div className="flex flex-wrap items-center gap-3 rounded-v-md border border-v-line bg-v-soft px-3 py-2">
+        {audio.state === "listening" || audio.state === "connecting" ? (
+          <Button size="sm" variant="outline" onClick={audio.stop}>
+            <Square className="size-3.5" strokeWidth={1.9} />
+            Stop listening
+          </Button>
+        ) : (
+          <Button size="sm" variant="outline" onClick={() => void audio.start()} disabled={state.ended !== null}>
+            <Headphones className="size-3.5" strokeWidth={1.9} />
+            Listen live
+          </Button>
+        )}
+        {audio.state === "connecting" ? <Spinner light={false} /> : null}
+        {audio.state === "listening" ? (
+          <>
+            {(["agent", "caller"] as const).map((side) => (
+              <label key={side} className="flex cursor-pointer items-center gap-1.5 text-xs text-v-muted">
+                <input
+                  type="checkbox"
+                  checked={!audio.muted[side]}
+                  onChange={(e) => audio.setSideMuted(side, !e.target.checked)}
+                />
+                Hear the {side}
+              </label>
+            ))}
+          </>
+        ) : null}
+        <span className="text-xs text-v-muted" role="status">
+          {audio.state === "off" ? "You hear the call about a second behind." : null}
+          {audio.state === "listening" ? "Listening — about a second behind the call." : null}
+          {audio.state === "ended" ? "The audio stream ended." : null}
+        </span>
+        {audio.error ? <span className="text-xs text-v-danger">{audio.error}</span> : null}
+      </div>
+
       <ol ref={listRef} className="flex max-h-80 min-h-24 flex-col gap-2 overflow-y-auto" aria-label="Live conversation">
         {state.lines.length === 0 ? (
           <li className="text-sm text-v-muted">Nothing has been said yet.</li>
@@ -118,7 +156,7 @@ export function LiveCall({ run }: Props) {
         </p>
       ) : null}
 
-      {run.can_manage ? (
+      {steered && run.can_manage ? (
         <>
           <form onSubmit={submitSay} className="flex flex-col gap-1.5">
             <label htmlFor="say-line" className="text-xs text-v-muted">
@@ -160,11 +198,11 @@ export function LiveCall({ run }: Props) {
             </span>
           </div>
         </>
-      ) : (
+      ) : steered ? (
         <p className="text-xs text-v-muted">
           {run.created_by} is steering this call. Only they or an admin can send commands.
         </p>
-      )}
+      ) : null}
     </Card>
   );
 }

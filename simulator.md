@@ -43,6 +43,9 @@ cd frontend && npm test && npx tsc --noEmit
 ## Assisted calls (added)
 A person can steer a running call: type a line, **Interrupt now**, **End call and verify**. Runner `_steer` in `apps/simulator/runner.py`; commands and live events go through Redis (`app/services/simulator_live.py`); API routes `POST /runs/{id}/commands` and `GET /runs/{id}/live`; UI `LiveCall.tsx`. Creator or admin steers; everyone in the org may watch. Tests: 11 steering (runner), 7 channel, 21 route, 6 job, 19 frontend. Run live against the stack: typed line, interrupt and finish passed through the real agent, and the same flow was driven by clicking in the browser. Known gaps: polling (not WebSocket), the final reply's transcript can be missing after *End call* (reply wait capped at 8 s), the agent's greeting can be interrupted by a typed line if it is sent too early (that is allowed, and recorded).
 
+## Listening live (added)
+Any running call can be heard from its run page (**Listen live**, agent and caller muted independently, about one second behind). Worker `_LivePump` (runner.py) publishes both sides' PCM through `RedisChannel.publish_audio`; API `POST /runs/{id}/listen-ticket` + `WS /runs/{id}/listen`; browser `useLiveAudio` + `lib/live-audio.ts` (agent queue, cut on `clear`). Every run now gets a channel, so every run also publishes live events. Verified through the Next.js proxy with a real run (format, 11 s of agent audio, 1.9 s of caller audio, a cut, clean end). **Not verified: hearing it.** The automation tab is hidden and never decodes audio, so please press Listen live once on a running call.
+
 ## Findings worth knowing
 - Real agents vary run to run: the same agent reacted after 855 ms in one barge-in and 2.0 s in another (it waits for the STT transcript when `interruption_min_words ≥ 1`). Regression thresholds need a distribution, not one run.
 - A one-word "हाँ" did **not** interrupt an agent with `interruption_min_words=1`.
