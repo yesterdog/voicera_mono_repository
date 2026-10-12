@@ -140,7 +140,7 @@ def test_unknown_preset_or_language_raises_before_connecting(tmp_path):
     with pytest.raises(UnknownPreset):
         run(main(preset="nope"))
     with pytest.raises(UnknownLanguage):
-        run(main(language="en"))
+        run(main(language="xx"))
 
 
 def test_uses_the_preset_line_for_the_language(tmp_path):

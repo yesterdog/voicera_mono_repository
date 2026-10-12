@@ -47,6 +47,9 @@ export interface SimulatorInjection {
   text: string;
   t_ms: number;
   agent_speaking: boolean;
+  /** The languages the line was spoken in, in order of first use (a mixed line has several). */
+  languages?: string[];
+  segments?: { language: string; text: string }[];
 }
 
 export interface SimulatorWaveform {

@@ -20,9 +20,9 @@ import {
 const start = (t: number): LiveWire => ({ type: "event", t_ms: t, source: "bot", name: "bot_started_speaking" });
 const stop = (t: number): LiveWire => ({ type: "event", t_ms: t, source: "bot", name: "bot_stopped_speaking" });
 const said = (t: number, text: string): LiveWire => ({ type: "transcript", t_ms: t, role: "assistant", content: text });
-const injected = (t: number, kind: "say" | "interrupt", text: string, speaking = true): LiveWire => ({
-  type: "injected", kind, text, t_ms: t, agent_speaking: speaking,
-});
+const injected = (
+  t: number, kind: "say" | "interrupt", text: string, speaking = true, languages: string[] = ["hi"],
+): LiveWire => ({ type: "injected", kind, text, t_ms: t, agent_speaking: speaking, languages });
 
 describe("applyLive", () => {
   it("starts empty", () => {
@@ -55,7 +55,13 @@ describe("applyLive", () => {
     const s = applyLive(emptyLive, [start(100), injected(1200, "interrupt", "रुकिए")]);
     expect(s.lines[1]).toEqual({
       speaker: "caller", t_ms: 1200, text: "रुकिए", kind: "interrupt", agentSpeaking: true, heard: null,
+      languages: ["hi"],
     });
+  });
+
+  it("keeps the languages a mixed line used", () => {
+    const s = applyLive(emptyLive, [injected(10, "say", "मुझे EMI बताइए", false, ["hi", "en"])]);
+    expect(s.lines[0].languages).toEqual(["hi", "en"]);
   });
 
   it("shows what the agent understood next to the caller line it answers", () => {

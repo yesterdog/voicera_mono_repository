@@ -101,6 +101,8 @@ export interface ConversationLine {
   heard?: string | null;
   /** For a steered call: whether the person typed the line or pressed "interrupt". */
   kind?: "say" | "interrupt";
+  /** For a steered call: the languages the line was spoken in. */
+  languages?: string[];
 }
 
 /**
@@ -135,7 +137,10 @@ export function buildConversation(
     const ordered = [...injections].sort((a, b) => a.t_ms - b.t_ms);
     ordered.forEach((inj, i) => {
       const until = ordered[i + 1]?.t_ms ?? Number.POSITIVE_INFINITY;
-      lines.push({ speaker: "caller", t_ms: inj.t_ms, text: inj.text, kind: inj.kind, heard: heardBetween(inj.t_ms, until) });
+      lines.push({
+        speaker: "caller", t_ms: inj.t_ms, text: inj.text, kind: inj.kind, languages: inj.languages,
+        heard: heardBetween(inj.t_ms, until),
+      });
     });
   } else if (caller && caller.fire_ms !== null) {
     const fire = caller.fire_ms;

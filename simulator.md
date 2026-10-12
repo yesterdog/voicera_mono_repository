@@ -49,6 +49,9 @@ Any running call can be heard from its run page (**Listen live**, agent and call
 ## Call length and download (added)
 Assisted calls take a length (30 s to 30 min, default 5 min) when created (`max_duration_s`), show the time left in the live panel (worker `time` events; page counts down locally) and can be extended with `+1 min` / `+5 min` (`extend` command, runner `_steer`; refused beyond 30 min in all). Job timeout is 2400 s. The run page has a **Download** button for the selected audio track (`audioFileName` in `simulator-view.ts`). Verified live: a 30 s call ended on its own at 30 s; an extension raised the limit to 90 s; the dialog, countdown (5:45 left of 6:00 after +1 min) and download filename were checked in the browser (the file save itself was intercepted, not performed).
 
+## Languages and mixed speech (added)
+The caller speaks 10 languages (`apps/simulator/languages.py`): hi, mr, en, bn, ta, te, gu, kn, ml, pa; the dropdown lists the agent's own languages first, then the rest (a caution is shown for one the agent lacks). The API no longer requires the agent to be configured for the chosen language. In assisted calls a typed line may mix languages: runs are split by script and each is spoken in its language (`mixed_speech.py`; hi+en tested for real: the agent understood "मुझे अपनी ईएमआई की ड्यू डेट बताइए।"). **The eight new languages' lines are my drafts: have native speakers review them.** All were synthesised and transcribed back for real (word for word). Not tested: a real agent configured for another language (my test agent is Hindi-only), Latin-script Hindi.
+
 ## Findings worth knowing
 - Real agents vary run to run: the same agent reacted after 855 ms in one barge-in and 2.0 s in another (it waits for the STT transcript when `interruption_min_words ≥ 1`). Regression thresholds need a distribution, not one run.
 - A one-word "हाँ" did **not** interrupt an agent with `interruption_min_words=1`.

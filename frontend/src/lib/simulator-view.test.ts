@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  agentLanguageWarning,
   audioFileName,
   callerLanguageChoices,
+  languageMixLabel,
   checkLabel,
   eventLabel,
   formatMs,
@@ -168,42 +170,77 @@ describe("audioFileName", () => {
 
 
 describe("callerLanguageChoices", () => {
-  const supported = ["hi", "mr"];
-  it("offers the languages the agent is configured for, primary first", () => {
+  const supported = ["hi", "mr", "en", "ta"];
+
+  it("lists the agent's languages first, primary first, then the other languages the caller can speak", () => {
     const c = callerLanguageChoices({ primary: "mr", secondary: ["hi"] }, supported);
     expect(c.options).toEqual([
-      { code: "mr", label: "Marathi", supported: true },
-      { code: "hi", label: "Hindi", supported: true },
+      { code: "mr", label: "Marathi", supported: true, agentLanguage: true },
+      { code: "hi", label: "Hindi", supported: true, agentLanguage: true },
+      { code: "en", label: "English", supported: true, agentLanguage: false },
+      { code: "ta", label: "Tamil", supported: true, agentLanguage: false },
     ]);
     expect(c.defaultCode).toBe("mr");
   });
 
-  it("does not offer a language the agent has not been given", () => {
+  it("still offers every other language, so an agent can be tested with a caller it was not built for", () => {
     const c = callerLanguageChoices({ primary: "hi", secondary: [] }, supported);
-    expect(c.options.map((o) => o.code)).toEqual(["hi"]);
+    expect(c.options.map((o) => o.code)).toEqual(["hi", "mr", "en", "ta"]);
+    expect(c.options.filter((o) => o.agentLanguage).map((o) => o.code)).toEqual(["hi"]);
   });
 
-  it("shows a language the simulator cannot speak yet, but does not allow it", () => {
-    const c = callerLanguageChoices({ primary: "en", secondary: ["hi", "ta"] }, supported);
-    expect(c.options).toEqual([
-      { code: "en", label: "English", supported: false },
-      { code: "hi", label: "Hindi", supported: true },
-      { code: "ta", label: "Tamil", supported: false },
-    ]);
+  it("shows an agent language the caller cannot speak, but does not allow it", () => {
+    const c = callerLanguageChoices({ primary: "or", secondary: ["hi"] }, supported);
+    expect(c.options[0]).toEqual({ code: "or", label: "Odia", supported: false, agentLanguage: true });
     expect(c.defaultCode).toBe("hi");
   });
 
-  it("has no default when the agent has nothing the simulator can speak", () => {
-    expect(callerLanguageChoices({ primary: "en", secondary: [] }, supported).defaultCode).toBeNull();
+  it("defaults to the first language the caller can speak when the agent has none of them", () => {
+    expect(callerLanguageChoices({ primary: "or", secondary: [] }, supported).defaultCode).toBe("hi");
   });
 
   it("ignores repeats and empty codes", () => {
-    const c = callerLanguageChoices({ primary: "hi", secondary: ["hi", "", "mr", "mr"] }, supported);
+    const c = callerLanguageChoices({ primary: "hi", secondary: ["hi", "", "mr", "mr"] }, ["hi", "mr"]);
     expect(c.options.map((o) => o.code)).toEqual(["hi", "mr"]);
   });
 
-  it("falls back to what the simulator speaks when the agent's languages are unknown", () => {
-    expect(callerLanguageChoices(undefined, supported).options.map((o) => o.code)).toEqual(["hi", "mr"]);
-    expect(callerLanguageChoices({ primary: "", secondary: [] }, supported).defaultCode).toBe("hi");
+  it("offers what the caller can speak when the agent's languages are unknown", () => {
+    const c = callerLanguageChoices(undefined, supported);
+    expect(c.options.map((o) => o.code)).toEqual(["hi", "mr", "en", "ta"]);
+    expect(c.options.every((o) => !o.agentLanguage)).toBe(true);
+    expect(c.defaultCode).toBe("hi");
+  });
+
+  it("has no default only when the caller can speak nothing", () => {
+    expect(callerLanguageChoices({ primary: "hi", secondary: [] }, []).defaultCode).toBeNull();
+  });
+});
+
+describe("agentLanguageWarning", () => {
+  const agent = { primary: "hi", secondary: ["mr"] };
+  it("is silent for the agent's own languages", () => {
+    expect(agentLanguageWarning(agent, "hi")).toBeNull();
+    expect(agentLanguageWarning(agent, "mr")).toBeNull();
+  });
+  it("warns when the caller will speak a language the agent is not configured for", () => {
+    expect(agentLanguageWarning(agent, "en")).toBe(
+      "This agent is not configured for English, so it may not understand the caller.",
+    );
+  });
+  it("is silent when the agent's languages are unknown", () => {
+    expect(agentLanguageWarning(undefined, "en")).toBeNull();
+    expect(agentLanguageWarning({ primary: "", secondary: [] }, "en")).toBeNull();
+  });
+});
+
+describe("languageMixLabel", () => {
+  it("names the languages a mixed line used", () => {
+    expect(languageMixLabel(["hi", "en"])).toBe("Hindi + English");
+    expect(languageMixLabel(["hi", "en", "mr"])).toBe("Hindi + English + Marathi");
+  });
+  it("says nothing for a single language or no information", () => {
+    expect(languageMixLabel(["hi"])).toBeNull();
+    expect(languageMixLabel([])).toBeNull();
+    expect(languageMixLabel(undefined)).toBeNull();
   });
 });

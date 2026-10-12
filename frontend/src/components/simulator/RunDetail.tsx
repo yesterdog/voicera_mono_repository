@@ -25,6 +25,7 @@ import {
   formatMs,
   headline,
   languageLabel,
+  languageMixLabel,
   runIsActive,
 } from "@/lib/simulator-view";
 import {
@@ -326,6 +327,7 @@ export function RunDetail({ runId, onNotify }: Props) {
                       >
                         <span className="font-mono text-[10px] uppercase tracking-[.12em] text-v-muted">
                           {line.speaker === "agent" ? "Agent" : "Caller"} · {(line.t_ms / 1000).toFixed(1)} s
+                          {languageMixLabel(line.languages) ? ` · ${languageMixLabel(line.languages)}` : ""}
                         </span>
                         {line.text ? (
                           <span className="text-sm leading-relaxed">{line.text}</span>

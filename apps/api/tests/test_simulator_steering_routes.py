@@ -233,12 +233,28 @@ def test_the_caller_can_speak_any_language_the_agent_is_configured_for():
         assert res.status_code == 202
 
 
-def test_a_language_the_agent_does_not_have_is_refused():
+def test_the_caller_may_speak_a_language_the_agent_is_not_configured_for():
+    """Testing how an agent copes with a caller in another language is a legitimate run."""
     with steer_env() as env:
         agent_with(env, "hi")
-        res = env.client.post("/api/v1/simulator/runs", json={"agent_id": "ag1", "preset": "barge_in", "language": "mr"})
-        assert res.status_code == 422 and "not configured" in res.json()["detail"]
-        assert env.db["SimulatorRuns"].count_documents({}) == 0
+        for language in ("mr", "en", "ta"):
+            res = env.client.post("/api/v1/simulator/runs",
+                                  json={"agent_id": "ag1", "preset": "barge_in", "language": language})
+            assert res.status_code == 202, language
+            assert res.json()["language"] == language
+
+
+def test_a_language_the_simulator_cannot_speak_is_still_refused():
+    with steer_env() as env:
+        agent_with(env, "hi", ["xx"])
+        res = env.client.post("/api/v1/simulator/runs", json={"agent_id": "ag1", "preset": "barge_in", "language": "xx"})
+        assert res.status_code == 422 and env.db["SimulatorRuns"].count_documents({}) == 0
+
+
+def test_the_presets_offer_every_language_the_caller_can_speak():
+    with steer_env() as env:
+        presets = env.client.get("/api/v1/simulator/presets").json()["presets"]
+        assert all(p["languages"][:3] == ["hi", "mr", "en"] and len(p["languages"]) == 10 for p in presets)
 
 
 def test_an_agent_without_language_settings_is_not_restricted():

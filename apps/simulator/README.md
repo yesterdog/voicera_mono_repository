@@ -13,7 +13,7 @@ Full documentation: [Simulator service page](../../docs/developer/services/simul
 | `session.py` | Live websocket caller: handshake, recording, real-time paced `send_audio`, silence keepalive |
 | `playout.py` | Models what the caller actually *hears* (TTS arrives faster than real time; `clearAudio` flushes) |
 | `verifier.py` | `verify_barge_in` / `verify_backchannel` with independent evidence |
-| `presets.py`, `caller_speech.py` | Built-in scenarios (Hindi, Marathi) and the caller's voice (Sarvam Bulbul) |
+| `presets.py`, `caller_speech.py` | Built-in scenarios (ten languages), the caller's voice (Sarvam Bulbul) and mixed-language speech; `languages.py` is the language catalogue |
 | `runner.py`, `waveform.py` | One simulated call -> a JSON-ready result with timeline, transcripts and waveform peaks |
 | `behaviors.py`, `scenario.py`, `assertions.py`, `metrics.py` | Behaviour policies, strict scenario files, threshold checks (not wired to the runner yet) |
 | `events.py`, `recorder.py` | One reference clock, event log, time-aligned WAVs, replayable frames |

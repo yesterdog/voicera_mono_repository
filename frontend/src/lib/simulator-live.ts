@@ -15,7 +15,14 @@ export type LiveWire =
   | { type: "started"; language?: string }
   | { type: "event"; t_ms: number; source: "bot" | "testbot"; name: string; text?: string; label?: string }
   | { type: "transcript"; t_ms: number; role: string; content: string }
-  | { type: "injected"; kind: "say" | "interrupt"; text: string; t_ms: number; agent_speaking: boolean }
+  | {
+      type: "injected";
+      kind: "say" | "interrupt";
+      text: string;
+      t_ms: number;
+      agent_speaking: boolean;
+      languages?: string[];
+    }
   | { type: "rejected"; reason: string }
   | { type: "time"; remaining_s: number; limit_s: number }
   | { type: "extended"; seconds: number; limit_s: number }
@@ -31,6 +38,8 @@ export interface LiveLine {
   /** For the caller: what the agent's speech recogniser understood. */
   heard?: string | null;
   agentSpeaking?: boolean;
+  /** For a caller line: the languages it was spoken in (several if the person mixed them). */
+  languages?: string[];
 }
 
 /** The time left on the call, as last reported, and when (on the page's clock) it was received. */
@@ -91,7 +100,7 @@ export function applyLive(state: LiveState, events: LiveWire[], nowMs = 0): Live
         notice = null;
         lines.push({
           speaker: "caller", t_ms: e.t_ms, text: e.text, kind: e.kind,
-          agentSpeaking: e.agent_speaking, heard: null,
+          agentSpeaking: e.agent_speaking, heard: null, languages: e.languages,
         });
         break;
       case "rejected":

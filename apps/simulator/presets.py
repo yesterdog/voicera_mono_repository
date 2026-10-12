@@ -6,14 +6,13 @@ interrupt) and the caller's line in each supported language.
 from dataclasses import dataclass
 from typing import Dict, List, Tuple
 
-LANGUAGES = ("hi", "mr")
+from . import languages
+from .languages import UnknownLanguage  # noqa: F401  (re-exported: one class for both errors)
+
+LANGUAGES = tuple(languages.codes())
 
 
 class UnknownPreset(ValueError):
-    pass
-
-
-class UnknownLanguage(ValueError):
     pass
 
 
@@ -29,10 +28,29 @@ class Preset:
     def to_dict(self) -> dict:
         return {
             "id": self.id, "label": self.label, "description": self.description,
-            "kind": self.kind, "languages": sorted(self.utterances),
+            "kind": self.kind, "languages": [c for c in LANGUAGES if c in self.utterances],
             "trigger_after_ms": self.trigger_after_ms,
         }
 
+
+# The caller's lines. Hindi and Marathi were written with native speakers in mind; the other
+# languages are drafts that should be reviewed by a native speaker before they are relied on.
+_INTERRUPTION: Dict[str, str] = {   # "Wait, I have something to ask."
+    "hi": "रुकिए, मुझे कुछ पूछना है।",
+    "mr": "थांबा, मला काहीतरी विचारायचं आहे.",
+    "en": "Wait, I need to ask something.",
+    "bn": "দাঁড়ান, আমার একটা প্রশ্ন আছে।",
+    "ta": "கொஞ்சம் நில்லுங்கள், எனக்கு ஒரு கேள்வி இருக்கிறது.",
+    "te": "ఆగండి, నాకు ఒక ప్రశ్న ఉంది.",
+    "gu": "ઊભા રહો, મારે કંઈક પૂછવું છે.",
+    "kn": "ನಿಲ್ಲಿಸಿ, ನನಗೆ ಒಂದು ಪ್ರಶ್ನೆ ಇದೆ.",
+    "ml": "ഒരു നിമിഷം, എനിക്കൊരു ചോദ്യമുണ്ട്.",
+    "pa": "ਰੁਕੋ, ਮੈਨੂੰ ਕੁਝ ਪੁੱਛਣਾ ਹੈ।",
+}
+_ACKNOWLEDGEMENT: Dict[str, str] = {   # "Yes." — a sound that must not interrupt
+    "hi": "हाँ।", "mr": "हो.", "en": "Yes.", "bn": "হ্যাঁ।", "ta": "ஆமாம்.", "te": "అవును.",
+    "gu": "હા.", "kn": "ಹೌದು.", "ml": "അതെ.", "pa": "ਹਾਂ ਜੀ।",
+}
 
 _PRESETS: Tuple[Preset, ...] = (
     Preset(
@@ -41,10 +59,7 @@ _PRESETS: Tuple[Preset, ...] = (
         description="The caller interrupts the agent mid-sentence with a real question. "
                     "The agent should stop quickly and answer.",
         kind="barge_in",
-        utterances={
-            "hi": "रुकिए, मुझे कुछ पूछना है।",
-            "mr": "थांबा, मला काहीतरी विचारायचं आहे.",
-        },
+        utterances=_INTERRUPTION,
         trigger_after_ms=2500,
     ),
     Preset(
@@ -53,7 +68,7 @@ _PRESETS: Tuple[Preset, ...] = (
         description="The caller makes a short acknowledging sound while the agent talks. "
                     "A well-tuned agent keeps going.",
         kind="backchannel",
-        utterances={"hi": "हाँ।", "mr": "हो."},
+        utterances=_ACKNOWLEDGEMENT,
         trigger_after_ms=2500,
     ),
     Preset(
@@ -62,10 +77,7 @@ _PRESETS: Tuple[Preset, ...] = (
         description="You decide what the caller says and when to interrupt, while the call is live. "
                     "The last interruption you make is verified like an automatic barge-in.",
         kind="steered",
-        utterances={
-            "hi": "रुकिए, मुझे कुछ पूछना है।",
-            "mr": "थांबा, मला काहीतरी विचारायचं आहे.",
-        },
+        utterances=_INTERRUPTION,
         trigger_after_ms=0,
     ),
 )
@@ -73,9 +85,17 @@ _PRESETS: Tuple[Preset, ...] = (
 
 # Said when the agent's greeting is too short to interrupt: asks it to say more, so
 # there is a long answer to barge in on. Not part of the check itself.
-_PRIMING_LINES: Dict[str, str] = {
+_PRIMING_LINES: Dict[str, str] = {   # "Yes, please tell me in detail."
     "hi": "जी, कृपया मुझे विस्तार से बताइए।",
     "mr": "हो, कृपया मला सविस्तर सांगा.",
+    "en": "Yes, please tell me in detail.",
+    "bn": "হ্যাঁ, দয়া করে বিস্তারিত বলুন।",
+    "ta": "ஆம், தயவுசெய்து விரிவாகச் சொல்லுங்கள்.",
+    "te": "అవును, దయచేసి వివరంగా చెప్పండి.",
+    "gu": "હા, કૃપા કરીને વિગતવાર કહો.",
+    "kn": "ಹೌದು, ದಯವಿಟ್ಟು ವಿವರವಾಗಿ ಹೇಳಿ.",
+    "ml": "അതെ, ദയവായി വിശദമായി പറയൂ.",
+    "pa": "ਹਾਂ, ਕਿਰਪਾ ਕਰਕੇ ਵਿਸਥਾਰ ਨਾਲ ਦੱਸੋ।",
 }
 
 

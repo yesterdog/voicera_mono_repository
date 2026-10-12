@@ -10,7 +10,7 @@ def test_ships_barge_in_and_backchannel():
 
 @pytest.mark.parametrize("preset_id", ["barge_in", "backchannel"])
 @pytest.mark.parametrize("language", ["hi", "mr"])
-def test_every_preset_speaks_hindi_and_marathi(preset_id, language):
+def test_hindi_and_marathi_lines_are_in_devanagari(preset_id, language):
     preset, text = presets.resolve(preset_id, language)
     assert preset.id == preset_id and text.strip()
     assert any("ऀ" <= ch <= "ॿ" for ch in text)  # Devanagari
@@ -31,7 +31,7 @@ def test_unknown_preset_and_language_rejected():
     with pytest.raises(presets.UnknownPreset):
         presets.get_preset("nope")
     with pytest.raises(presets.UnknownLanguage):
-        presets.resolve("barge_in", "en")
+        presets.resolve("barge_in", "xx")
 
 
 def test_listing_is_json_ready():
@@ -39,5 +39,5 @@ def test_listing_is_json_ready():
     rows = [p.to_dict() for p in presets.list_presets()]
     json.dumps(rows, ensure_ascii=False)
     assert {"id", "label", "description", "kind", "languages", "trigger_after_ms"} <= set(rows[0])
-    assert sorted(rows[0]["languages"]) == ["hi", "mr"]
+    assert rows[0]["languages"][:2] == ["hi", "mr"] and "en" in rows[0]["languages"]
     assert "utterances" not in rows[0] or isinstance(rows[0]["utterances"], dict)

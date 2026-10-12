@@ -17,6 +17,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from . import audio, waveform
 from .channel import MAX_CALL_S, CommandChannel, validate_command
+from .mixed_speech import speak_mixed
 from .presets import priming_line, resolve
 from .session import HandshakeError, Session
 from .verifier import verify_backchannel, verify_barge_in
@@ -368,7 +369,7 @@ async def _steer(req: RunRequest, interrupt_line: str, synth: SynthFn, s: Sessio
         interrupting = command["type"] == "interrupt"
         text = interrupt_line if interrupting else command["text"].strip()
         try:
-            pcm = await synth(text, req.language, s.sr)
+            pcm, segments = await speak_mixed(synth, text, req.language, s.sr)
         except Exception as exc:
             await channel.publish({"type": "rejected",
                                    "reason": str(exc) or "The caller's speech could not be synthesised."})
@@ -383,7 +384,9 @@ async def _steer(req: RunRequest, interrupt_line: str, synth: SynthFn, s: Sessio
             doc["caller"].update(fire_ms=_r(fire), end_ms=_r(end))
         else:
             s.events.add(fire, "testbot", "human_say", text=text)
-        injection = {"kind": command["type"], "text": text, "t_ms": _r(fire), "agent_speaking": speaking}
+        injection = {"kind": command["type"], "text": text, "t_ms": _r(fire), "agent_speaking": speaking,
+                     "languages": list(dict.fromkeys(seg["language"] for seg in segments)),
+                     "segments": segments}
         doc["injections"].append(injection)
         await channel.publish({"type": "injected", **injection})
 

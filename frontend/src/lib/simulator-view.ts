@@ -156,25 +156,48 @@ export function audioFileName(run: { agent_name: string; created_at: string }, t
 export interface CallerLanguageChoice {
   code: string;
   label: string;
-  /** Whether the simulated caller can speak it in this scenario. */
+  /** Whether the simulated caller can speak it. */
   supported: boolean;
+  /** Whether the agent is configured for it. */
+  agentLanguage: boolean;
+}
+
+type AgentLanguages = { primary?: string; secondary?: string[] } | undefined;
+
+function agentLanguageCodes(agent: AgentLanguages): string[] {
+  return [...new Set([agent?.primary, ...(agent?.secondary ?? [])].filter((c): c is string => Boolean(c)))];
 }
 
 /**
- * The languages offered for the simulated caller: those the agent is configured for (primary
- * first), marking the ones the simulator cannot speak yet. With no agent languages known, it
- * offers what the simulator speaks.
+ * The languages offered for the simulated caller: the agent's own first (primary first; one the
+ * caller cannot speak is shown but not allowed), then every other language the caller can speak,
+ * so an agent can also be tried with a caller it was not built for.
  */
 export function callerLanguageChoices(
-  agent: { primary?: string; secondary?: string[] } | undefined,
+  agent: AgentLanguages,
   supported: string[],
 ): { options: CallerLanguageChoice[]; defaultCode: string | null } {
-  const configured = [agent?.primary, ...(agent?.secondary ?? [])].filter((c): c is string => Boolean(c));
-  const codes = [...new Set(configured.length > 0 ? configured : supported)];
+  const own = agentLanguageCodes(agent);
+  const codes = [...own, ...supported.filter((code) => !own.includes(code))];
   const options = codes.map((code) => ({
     code,
     label: languageLabel(code),
     supported: supported.includes(code),
+    agentLanguage: own.includes(code),
   }));
-  return { options, defaultCode: options.find((o) => o.supported)?.code ?? null };
+  const usable = options.filter((o) => o.supported);
+  const defaultCode = (usable.find((o) => o.agentLanguage) ?? usable[0])?.code ?? null;
+  return { options, defaultCode };
+}
+
+/** A caution when the caller will speak a language the agent is not configured for. */
+export function agentLanguageWarning(agent: AgentLanguages, code: string): string | null {
+  const own = agentLanguageCodes(agent);
+  if (own.length === 0 || own.includes(code)) return null;
+  return `This agent is not configured for ${languageLabel(code)}, so it may not understand the caller.`;
+}
+
+/** "Hindi + English" for a line that mixed languages; null for one language or no information. */
+export function languageMixLabel(codes: string[] | undefined): string | null {
+  return codes && codes.length > 1 ? codes.map(languageLabel).join(" + ") : null;
 }

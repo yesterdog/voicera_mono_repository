@@ -18,6 +18,7 @@ import {
   sayProblem,
   timeLeft,
 } from "@/lib/simulator-live";
+import { languageLabel, languageMixLabel } from "@/lib/simulator-view";
 
 interface Props {
   run: SimulatorRunDetail;
@@ -156,6 +157,7 @@ export function LiveCall({ run }: Props) {
               <span className="font-mono text-[10px] uppercase tracking-[.12em] text-v-muted">
                 {line.speaker === "agent" ? "Agent" : line.kind === "interrupt" ? "Caller · interrupt" : "Caller · you"}{" "}
                 · {(line.t_ms / 1000).toFixed(1)} s
+                {languageMixLabel(line.languages) ? ` · ${languageMixLabel(line.languages)}` : ""}
               </span>
               {line.text ? (
                 <span className="text-sm leading-relaxed">{line.text}</span>
@@ -188,7 +190,7 @@ export function LiveCall({ run }: Props) {
         <>
           <form onSubmit={submitSay} className="flex flex-col gap-1.5">
             <label htmlFor="say-line" className="text-xs text-v-muted">
-              Say something as the caller ({run.language === "mr" ? "Marathi" : "Hindi"})
+              Say something as the caller ({languageLabel(run.language)})
             </label>
             <div className="flex gap-2">
               <input
@@ -199,7 +201,7 @@ export function LiveCall({ run }: Props) {
                   setProblem("");
                 }}
                 disabled={!steerable}
-                placeholder="e.g. आपका नाम क्या है?"
+                placeholder="e.g. मुझे अपनी EMI की due date बताइए"
                 lang={run.language}
                 className="min-w-0 flex-1 rounded-v-md border border-v-line bg-white px-3 py-2 text-sm disabled:bg-v-soft"
               />
@@ -208,6 +210,10 @@ export function LiveCall({ run }: Props) {
                 Say it
               </Button>
             </div>
+            <span className="text-xs font-light text-v-muted">
+              You can mix languages in one line: words written in another script are spoken in that language,
+              so Hindi with English words in between sounds like a person switching between them.
+            </span>
             {problem ? <span className="text-xs text-v-danger">{problem}</span> : null}
           </form>
 

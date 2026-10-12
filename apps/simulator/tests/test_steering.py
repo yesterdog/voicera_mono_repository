@@ -78,9 +78,10 @@ def test_interrupting_a_speaking_agent_is_verified_like_an_automatic_barge_in(tm
     doc = result.doc
     assert doc["status"] == "completed", doc["error"]
     assert doc["verdict"]["status"] == "pass", doc["verdict"]
+    line = get_preset("steered").utterances["hi"]
     assert doc["injections"] == [{
-        "kind": "interrupt", "text": get_preset("steered").utterances["hi"],
-        "t_ms": pytest.approx(doc["injections"][0]["t_ms"]), "agent_speaking": True}]
+        "kind": "interrupt", "text": line, "t_ms": pytest.approx(doc["injections"][0]["t_ms"]),
+        "agent_speaking": True, "languages": ["hi"], "segments": [{"language": "hi", "text": line}]}]
     assert doc["caller"]["fire_ms"] == doc["injections"][0]["t_ms"]
     assert synth.calls == [(get_preset("steered").utterances["hi"], "hi")]
     assert bot.received_ms == pytest.approx(300, abs=40)
@@ -247,3 +248,43 @@ def test_valid_extensions_are_accepted():
     from apps.simulator.channel import validate_command
     assert validate_command({"type": "extend", "seconds": 10}) is None
     assert validate_command({"type": "extend", "seconds": 600}) is None
+
+
+# ---- mixing languages in one line --------------------------------------------------------------
+
+def test_a_line_that_mixes_languages_is_spoken_run_by_run(tmp_path):
+    async def plan(ch, bot):
+        await asyncio.sleep(0.5)
+        ch.send({"type": "say", "text": "मुझे अपनी EMI बताइए"}, {"type": "finish"})
+    result, bot, ch, synth = steer(dict(speak_ms=300), tmp_path, plan)
+    assert synth.calls == [("मुझे अपनी", "hi"), ("EMI", "en"), ("बताइए", "hi")]
+    inj = result.doc["injections"][0]
+    assert inj["text"] == "मुझे अपनी EMI बताइए"                       # what the person typed
+    assert inj["languages"] == ["hi", "en"]
+    assert inj["segments"] == [{"language": "hi", "text": "मुझे अपनी"}, {"language": "en", "text": "EMI"},
+                               {"language": "hi", "text": "बताइए"}]
+    assert bot.received_ms == pytest.approx(900, abs=60)                # three 300 ms runs, one after another
+    assert ch.of("injected")[0]["languages"] == ["hi", "en"]
+
+
+def test_a_single_language_line_records_its_language(tmp_path):
+    async def plan(ch, bot):
+        await asyncio.sleep(0.5)
+        ch.send({"type": "say", "text": "आपका नाम क्या है?"}, {"type": "finish"})
+    result, *_ = steer(dict(speak_ms=300), tmp_path, plan)
+    assert result.doc["injections"][0]["languages"] == ["hi"]
+
+
+def test_the_interruption_line_is_in_the_runs_language(tmp_path):
+    result, bot, ch, synth = steer(dict(speak_ms=6000), tmp_path, interrupt_then_finish, language="en")
+    assert synth.calls == [("Wait, I need to ask something.", "en")]
+    assert result.doc["injections"][0]["languages"] == ["en"]
+    assert result.doc["verdict"]["status"] == "pass"
+
+
+def test_english_text_in_a_hindi_call_is_spoken_in_english(tmp_path):
+    async def plan(ch, bot):
+        await asyncio.sleep(0.5)
+        ch.send({"type": "say", "text": "what is my due date"}, {"type": "finish"})
+    result, bot, ch, synth = steer(dict(speak_ms=300), tmp_path, plan)
+    assert synth.calls == [("what is my due date", "en")]

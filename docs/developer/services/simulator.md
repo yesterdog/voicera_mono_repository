@@ -11,7 +11,7 @@ Status: the testbot, the runtime support, the API, the background job and the **
 
 ## The Simulator page
 
-Open **Simulator** in the sidebar. Press **Run simulation**, pick an agent, a scenario and the caller's language (the dropdown lists the languages the agent is configured for, primary first; one the simulator cannot speak yet, such as English, is shown but cannot be chosen), and the run appears in the list as *Queued*, then *Running*, then with a result. It takes about 10 to 30 seconds.
+Open **Simulator** in the sidebar. Press **Run simulation**, pick an agent, a scenario and the caller's language (the dropdown lists the agent's own languages first, primary first, then every other language the caller can speak, so an agent can also be tried with a caller it was not built for; choosing one the agent is not configured for shows a caution), and the run appears in the list as *Queued*, then *Running*, then with a result. It takes about 10 to 30 seconds.
 
 **Scenarios**
 
@@ -39,7 +39,7 @@ All routes are under `/api/v1/simulator`, authenticated with the user's token an
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/presets` | Available scenarios and the languages each supports. |
-| POST | `/runs` | Queue a run: `{agent_id, preset, language}`, plus `max_duration_s` (30–1800, assisted calls only; default 300) for how long the call may last. Returns 202 with the new run; 422 if the agent's settings list languages and `language` is not one of them. |
+| POST | `/runs` | Queue a run: `{agent_id, preset, language}`, plus `max_duration_s` (30–1800, assisted calls only; default 300) for how long the call may last. Returns 202 with the new run; 422 for a language the caller cannot speak. The agent need not be configured for the language. |
 | GET | `/runs` | List runs, newest first. Filters: `date_from`, `date_to` (a date or an ISO timestamp, both inclusive), `created_by`, `agent_id`, `language` (repeatable), `status` (repeatable), `verdict` (repeatable), `limit`, `offset`. |
 | GET | `/runs/creators` | Who has created runs, with counts (for the filter). |
 | GET | `/runs/{run_id}` | The full run: verdict, metrics, timeline events, transcripts and waveform. `can_manage` says whether the caller may delete it. |
@@ -60,6 +60,12 @@ The **Assisted** scenario hands the caller to a person. The run page of a runnin
 - Every line the person made the caller say is stored in `injections` and drawn in the conversation and the event log. The call ends when its time is up, when nobody sends a command for 120 s, or when the agent hangs up (`ended_reason`).
 - **Length.** The creator chooses the length before the call (1, 2, 5, 10, 15 or 30 minutes; 5 by default) and the live panel shows the time left, with **+1 min** and **+5 min** to add time while the call runs. A call can be at most 30 minutes long, extensions included; a longer extension is refused. The worker publishes the time remaining at the start, on every extension and every 5 s, and the page counts down locally between reports. Automatic runs end by themselves, so they have no length to set.
 - Mechanism: the API pushes commands onto a Redis list and the page polls `/live` (about every 0.7 s); the worker reads the commands through `RedisChannel` and publishes live events to a second list. Both lists expire after an hour and are deleted when the run ends. Polling was chosen over a WebSocket to keep authentication on the ordinary Bearer token; a WebSocket can replace it without changing the runner, which only sees the `CommandChannel` interface (`apps/simulator/channel.py`).
+
+## Languages and mixed speech
+
+The caller speaks Hindi, Marathi, English, Bengali, Tamil, Telugu, Gujarati, Kannada, Malayalam and Punjabi (`apps/simulator/languages.py` is the catalogue: Sarvam voice code and script for each). Every scenario has a line in each language, plus the priming line. Hindi and Marathi were written for native speakers; **the other eight are drafts that a native speaker should review**. Each was checked by synthesising it with Sarvam and transcribing it back, and every one came back word for word (a round trip proves it is intelligible, not that it is idiomatic).
+
+In an assisted call, a typed line may mix languages. It is split into runs by script and each run is spoken in the language of its script (`mixed_speech.py`): "मुझे अपनी EMI की due date बताइए" is Hindi, English, Hindi, English, Hindi. Digits and punctuation stay with the words beside them; where two languages share a script (Hindi and Marathi) the call's language decides. The runs are synthesised together and joined in order, and a line is only spoken if every run could be synthesised. The result records the `languages` and `segments` of each line. Limits: Hindi typed in Latin letters ("mujhe EMI batao") is treated as English; there is no way to override the language of a run by hand.
 
 ## Listening live
 

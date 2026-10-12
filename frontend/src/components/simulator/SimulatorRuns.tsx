@@ -132,7 +132,7 @@ export function SimulatorRuns({ onNotify }: Props) {
           <h1 className="text-3xl font-semibold tracking-tight">Simulator</h1>
           <p className="max-w-[70ch] text-sm font-light leading-relaxed text-v-muted-2">
             A simulated caller talks to your agent and checks how it behaves when interrupted: does it stop,
-            how fast, and does it answer. Hindi and Marathi.
+            how fast, and does it answer. The caller speaks nine Indian languages and English, and can mix them.
           </p>
         </div>
         <Button onClick={() => setRunOpen(true)}>

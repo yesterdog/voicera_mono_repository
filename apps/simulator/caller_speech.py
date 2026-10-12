@@ -7,8 +7,9 @@ from typing import Optional
 
 import httpx
 
+from . import languages
+
 SARVAM_TTS_URL = "https://api.sarvam.ai/text-to-speech"
-_LANGUAGE_CODES = {"hi": "hi-IN", "mr": "mr-IN"}
 DEFAULT_SPEAKER = "shubh"
 
 
@@ -24,9 +25,10 @@ async def sarvam_tts(text: str, language: str, sample_rate: int, api_key: str, *
         raise SpeechSynthesisError(
             "No Sarvam API key is configured for this organisation; add it under Integrations "
             "so the simulated caller can speak.")
-    code = _LANGUAGE_CODES.get(language)
-    if code is None:
-        raise SpeechSynthesisError(f"Caller speech does not support language {language!r}")
+    try:
+        code = languages.get(language).sarvam_code
+    except languages.UnknownLanguage:
+        raise SpeechSynthesisError(f"Caller speech does not support language {language!r}") from None
     body = {"text": text, "target_language_code": code, "speaker": speaker,
             "model": "bulbul:v3", "speech_sample_rate": sample_rate, "pace": 1.0}
     owns = http is None

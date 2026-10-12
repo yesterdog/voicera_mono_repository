@@ -86,7 +86,7 @@ def test_presets(env):
     body = res.json()
     ids = [p["id"] for p in body["presets"]]
     assert "barge_in" in ids and "backchannel" in ids
-    assert body["presets"][0]["languages"] == ["hi", "mr"]
+    assert body["presets"][0]["languages"][:2] == ["hi", "mr"]
 
 
 # ---------------- create ----------------
@@ -104,7 +104,7 @@ def test_create_queues_a_run_and_enqueues_the_job(env):
 
 @pytest.mark.parametrize("payload,status", [
     ({"agent_id": "ag1", "preset": "nope", "language": "hi"}, 422),
-    ({"agent_id": "ag1", "preset": "barge_in", "language": "en"}, 422),
+    ({"agent_id": "ag1", "preset": "barge_in", "language": "xx"}, 422),
     ({"agent_id": "ag1", "preset": "barge_in"}, 422),
     ({"preset": "barge_in", "language": "hi"}, 422),
     ({"agent_id": "ghost", "preset": "barge_in", "language": "hi"}, 404),

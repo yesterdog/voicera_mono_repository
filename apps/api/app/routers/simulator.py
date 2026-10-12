@@ -98,11 +98,6 @@ async def create_run(
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
     if agent.get("archived"):
         raise HTTPException(status.HTTP_409_CONFLICT, "Archived agents cannot be simulated")
-    configured = _agent_languages(agent)
-    if configured and body.language not in configured:
-        raise HTTPException(
-            422, f"The agent is not configured for language {body.language!r}; "
-                 f"it has: {', '.join(sorted(configured))}")
 
     run = simulator_service.create_run(
         org_id, str(current_user["email"]), agent_id=body.agent_id,
@@ -164,12 +159,6 @@ async def get_run(run_id: str, current_user: dict[str, Any] = Depends(get_curren
         "injections": doc.get("injections") or [],
         "ended_reason": doc.get("ended_reason"),
     }
-
-
-def _agent_languages(agent: dict[str, Any]) -> set[str]:
-    """The languages an agent is configured for (empty if its settings do not say)."""
-    cfg = (agent.get("config") or {}).get("language") or {}
-    return {str(c) for c in [cfg.get("primary"), *(cfg.get("secondary") or [])] if c}
 
 
 def _redis_unavailable(exc: Exception) -> HTTPException:

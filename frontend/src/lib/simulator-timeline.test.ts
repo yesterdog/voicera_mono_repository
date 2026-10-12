@@ -222,6 +222,11 @@ describe("buildConversation for a steered call", () => {
       [6000, "रुकिए", "interrupt", "रुकिए"],
     ]);
   });
+  it("carries the languages a mixed line used", () => {
+    const mixed = [{ kind: "say" as const, text: "मुझे EMI बताइए", t_ms: 1000, agent_speaking: false, languages: ["hi", "en"] }];
+    const lines = buildConversation([], null, [], mixed);
+    expect(lines.find((l) => l.speaker === "caller")?.languages).toEqual(["hi", "en"]);
+  });
   it("does not draw the single automatic line as well", () => {
     const lines = buildConversation([], { text: "रुकिए", language: "hi", fire_ms: 6000, end_ms: 6300 }, events, injections);
     expect(lines.filter((l) => l.speaker === "caller")).toHaveLength(2);

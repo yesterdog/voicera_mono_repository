@@ -11,7 +11,7 @@ import { ApiError } from "@/lib/api/http";
 import { createRun, listPresets, type SimulatorPreset, type SimulatorRunSummary } from "@/lib/api/simulator";
 import type { AgentApiResponse } from "@/lib/api-types";
 import { DEFAULT_LENGTH_S, LENGTH_OPTIONS_S, MAX_CALL_S, lengthLabel } from "@/lib/simulator-live";
-import { callerLanguageChoices, languageLabel } from "@/lib/simulator-view";
+import { agentLanguageWarning, callerLanguageChoices, languageLabel } from "@/lib/simulator-view";
 
 interface Props {
   open: boolean;
@@ -77,6 +77,8 @@ function RunSimulationForm({ onClose, onCreated }: Omit<Props, "open">) {
   const choices = callerLanguageChoices(agent?.config.language, supported);
   const picked = choices.options.find((o) => o.code === languageChoice && o.supported);
   const language = picked?.code ?? choices.defaultCode;
+  const hasAgentLanguages = choices.options.some((o) => o.agentLanguage);
+  const languageWarning = language ? agentLanguageWarning(agent?.config.language, language) : null;
 
   const steered = preset?.kind === "steered";
   const lengthS = lengthChoice ?? DEFAULT_LENGTH_S;
@@ -166,7 +168,11 @@ function RunSimulationForm({ onClose, onCreated }: Omit<Props, "open">) {
             <Select aria-label="Caller language" value={language ?? ""} onChange={(e) => setLanguageChoice(e.target.value)}>
               {choices.options.map((o) => (
                 <option key={o.code} value={o.code} disabled={!o.supported}>
-                  {o.supported ? o.label : `${o.label} (not available yet)`}
+                  {!o.supported
+                    ? `${o.label} (not available yet)`
+                    : o.agentLanguage || !hasAgentLanguages
+                      ? o.label
+                      : `${o.label} (not configured on this agent)`}
                 </option>
               ))}
             </Select>
@@ -176,8 +182,16 @@ function RunSimulationForm({ onClose, onCreated }: Omit<Props, "open">) {
                 {supported.map(languageLabel).join(", ")}.
               </span>
             ) : (
-              <span className="text-xs font-light text-v-muted">The languages this agent is configured for.</span>
+              <span className="text-xs font-light text-v-muted">
+                The agent&apos;s own languages come first. You can also pick another one to see how the agent
+                copes with a caller it was not built for.
+              </span>
             )}
+            {language && languageWarning ? (
+              <span role="note" className="text-xs text-v-warning-deep">
+                {languageWarning}
+              </span>
+            ) : null}
           </label>
 
           {steered ? (

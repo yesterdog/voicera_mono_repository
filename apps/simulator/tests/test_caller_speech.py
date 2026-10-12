@@ -90,7 +90,7 @@ def test_missing_key_and_unsupported_language():
     with pytest.raises(SpeechSynthesisError, match="Sarvam"):
         run(sarvam_tts("x", "hi", SR, "", http=client(lambda r: httpx.Response(200))))
     with pytest.raises(SpeechSynthesisError, match="language"):
-        run(sarvam_tts("x", "en", SR, "k", http=client(lambda r: httpx.Response(200))))
+        run(sarvam_tts("x", "xx", SR, "k", http=client(lambda r: httpx.Response(200))))
 
 
 def test_network_failure_is_wrapped():
