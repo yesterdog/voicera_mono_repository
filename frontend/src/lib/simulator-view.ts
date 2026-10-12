@@ -8,7 +8,10 @@ export function formatMs(ms: number | null | undefined): string {
   return `${Math.round(ms)} ms`;
 }
 
-const LANGUAGES: Record<string, string> = { hi: "Hindi", mr: "Marathi" };
+const LANGUAGES: Record<string, string> = {
+  hi: "Hindi", mr: "Marathi", en: "English", ta: "Tamil", te: "Telugu", bn: "Bengali", gu: "Gujarati",
+  kn: "Kannada", ml: "Malayalam", pa: "Punjabi", or: "Odia", ur: "Urdu", as: "Assamese",
+};
 
 export function languageLabel(code: string): string {
   return LANGUAGES[code] ?? code;
@@ -148,4 +151,30 @@ export function audioFileName(run: { agent_name: string; created_at: string }, t
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/.exec(run.created_at);
   const when = m ? `${m[1]}${m[2]}${m[3]}-${m[4]}${m[5]}${m[6]}` : "";
   return ["simulator", agent, when, TRACK_WORD[track] ?? track].filter(Boolean).join("-") + ".wav";
+}
+
+export interface CallerLanguageChoice {
+  code: string;
+  label: string;
+  /** Whether the simulated caller can speak it in this scenario. */
+  supported: boolean;
+}
+
+/**
+ * The languages offered for the simulated caller: those the agent is configured for (primary
+ * first), marking the ones the simulator cannot speak yet. With no agent languages known, it
+ * offers what the simulator speaks.
+ */
+export function callerLanguageChoices(
+  agent: { primary?: string; secondary?: string[] } | undefined,
+  supported: string[],
+): { options: CallerLanguageChoice[]; defaultCode: string | null } {
+  const configured = [agent?.primary, ...(agent?.secondary ?? [])].filter((c): c is string => Boolean(c));
+  const codes = [...new Set(configured.length > 0 ? configured : supported)];
+  const options = codes.map((code) => ({
+    code,
+    label: languageLabel(code),
+    supported: supported.includes(code),
+  }));
+  return { options, defaultCode: options.find((o) => o.supported)?.code ?? null };
 }

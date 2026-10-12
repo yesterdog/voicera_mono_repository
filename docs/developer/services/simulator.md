@@ -11,7 +11,7 @@ Status: the testbot, the runtime support, the API, the background job and the **
 
 ## The Simulator page
 
-Open **Simulator** in the sidebar. Press **Run simulation**, pick an agent, a scenario and the caller's language (it defaults to the agent's own), and the run appears in the list as *Queued*, then *Running*, then with a result. It takes about 10 to 30 seconds.
+Open **Simulator** in the sidebar. Press **Run simulation**, pick an agent, a scenario and the caller's language (the dropdown lists the languages the agent is configured for, primary first; one the simulator cannot speak yet, such as English, is shown but cannot be chosen), and the run appears in the list as *Queued*, then *Running*, then with a result. It takes about 10 to 30 seconds.
 
 **Scenarios**
 
@@ -39,7 +39,7 @@ All routes are under `/api/v1/simulator`, authenticated with the user's token an
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/presets` | Available scenarios and the languages each supports. |
-| POST | `/runs` | Queue a run: `{agent_id, preset, language}`, plus `max_duration_s` (30–1800, assisted calls only; default 300) for how long the call may last. Returns 202 with the new run. |
+| POST | `/runs` | Queue a run: `{agent_id, preset, language}`, plus `max_duration_s` (30–1800, assisted calls only; default 300) for how long the call may last. Returns 202 with the new run; 422 if the agent's settings list languages and `language` is not one of them. |
 | GET | `/runs` | List runs, newest first. Filters: `date_from`, `date_to` (a date or an ISO timestamp, both inclusive), `created_by`, `agent_id`, `language` (repeatable), `status` (repeatable), `verdict` (repeatable), `limit`, `offset`. |
 | GET | `/runs/creators` | Who has created runs, with counts (for the filter). |
 | GET | `/runs/{run_id}` | The full run: verdict, metrics, timeline events, transcripts and waveform. `can_manage` says whether the caller may delete it. |

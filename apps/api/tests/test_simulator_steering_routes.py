@@ -217,3 +217,31 @@ def test_a_bad_extension_is_422(body):
     with steer_env() as env:
         run_ = env.steered()
         assert env.send(run_["run_id"], body).status_code == 422
+
+
+# ---------------- the caller speaks a language the agent has ----------------
+def agent_with(env, primary, secondary=()):
+    env.agents[(ORG, "ag1")] = {"agent_id": "ag1", "name": "Grievance Intake", "archived": False,
+                                "config": {"language": {"primary": primary, "secondary": list(secondary)}}}
+
+
+def test_the_caller_can_speak_any_language_the_agent_is_configured_for():
+    with steer_env() as env:
+        agent_with(env, "hi", ["mr"])
+        assert create(env, ).status_code == 202
+        res = env.client.post("/api/v1/simulator/runs", json={"agent_id": "ag1", "preset": "barge_in", "language": "mr"})
+        assert res.status_code == 202
+
+
+def test_a_language_the_agent_does_not_have_is_refused():
+    with steer_env() as env:
+        agent_with(env, "hi")
+        res = env.client.post("/api/v1/simulator/runs", json={"agent_id": "ag1", "preset": "barge_in", "language": "mr"})
+        assert res.status_code == 422 and "not configured" in res.json()["detail"]
+        assert env.db["SimulatorRuns"].count_documents({}) == 0
+
+
+def test_an_agent_without_language_settings_is_not_restricted():
+    with steer_env() as env:
+        res = env.client.post("/api/v1/simulator/runs", json={"agent_id": "ag1", "preset": "barge_in", "language": "mr"})
+        assert res.status_code == 202

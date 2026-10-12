@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   audioFileName,
+  callerLanguageChoices,
   checkLabel,
   eventLabel,
   formatMs,
@@ -162,5 +163,47 @@ describe("audioFileName", () => {
   });
   it("copes with a timestamp it cannot read", () => {
     expect(audioFileName({ ...run, created_at: "nonsense" }, "mixed")).toBe("simulator-simulator-hindi-emi-call.wav");
+  });
+});
+
+
+describe("callerLanguageChoices", () => {
+  const supported = ["hi", "mr"];
+  it("offers the languages the agent is configured for, primary first", () => {
+    const c = callerLanguageChoices({ primary: "mr", secondary: ["hi"] }, supported);
+    expect(c.options).toEqual([
+      { code: "mr", label: "Marathi", supported: true },
+      { code: "hi", label: "Hindi", supported: true },
+    ]);
+    expect(c.defaultCode).toBe("mr");
+  });
+
+  it("does not offer a language the agent has not been given", () => {
+    const c = callerLanguageChoices({ primary: "hi", secondary: [] }, supported);
+    expect(c.options.map((o) => o.code)).toEqual(["hi"]);
+  });
+
+  it("shows a language the simulator cannot speak yet, but does not allow it", () => {
+    const c = callerLanguageChoices({ primary: "en", secondary: ["hi", "ta"] }, supported);
+    expect(c.options).toEqual([
+      { code: "en", label: "English", supported: false },
+      { code: "hi", label: "Hindi", supported: true },
+      { code: "ta", label: "Tamil", supported: false },
+    ]);
+    expect(c.defaultCode).toBe("hi");
+  });
+
+  it("has no default when the agent has nothing the simulator can speak", () => {
+    expect(callerLanguageChoices({ primary: "en", secondary: [] }, supported).defaultCode).toBeNull();
+  });
+
+  it("ignores repeats and empty codes", () => {
+    const c = callerLanguageChoices({ primary: "hi", secondary: ["hi", "", "mr", "mr"] }, supported);
+    expect(c.options.map((o) => o.code)).toEqual(["hi", "mr"]);
+  });
+
+  it("falls back to what the simulator speaks when the agent's languages are unknown", () => {
+    expect(callerLanguageChoices(undefined, supported).options.map((o) => o.code)).toEqual(["hi", "mr"]);
+    expect(callerLanguageChoices({ primary: "", secondary: [] }, supported).defaultCode).toBe("hi");
   });
 });

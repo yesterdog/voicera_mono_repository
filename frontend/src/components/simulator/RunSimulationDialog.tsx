@@ -11,7 +11,7 @@ import { ApiError } from "@/lib/api/http";
 import { createRun, listPresets, type SimulatorPreset, type SimulatorRunSummary } from "@/lib/api/simulator";
 import type { AgentApiResponse } from "@/lib/api-types";
 import { DEFAULT_LENGTH_S, LENGTH_OPTIONS_S, MAX_CALL_S, lengthLabel } from "@/lib/simulator-live";
-import { languageLabel } from "@/lib/simulator-view";
+import { callerLanguageChoices, languageLabel } from "@/lib/simulator-view";
 
 interface Props {
   open: boolean;
@@ -71,16 +71,18 @@ function RunSimulationForm({ onClose, onCreated }: Omit<Props, "open">) {
   const agent = agents.find((a) => a.agent_id === agentId);
   const preset = presets.find((p) => p.id === presetId);
 
-  // The caller speaks the agent's own primary language when we can; the user can override it.
-  const primary = agent?.config.language.primary;
+  // The caller speaks one of the languages the agent is configured for (its primary one if the
+  // simulator can speak it); the others stay visible but cannot be chosen.
   const supported = preset?.languages ?? ["hi", "mr"];
-  const language = languageChoice ?? (primary && supported.includes(primary) ? primary : (supported[0] ?? "hi"));
+  const choices = callerLanguageChoices(agent?.config.language, supported);
+  const picked = choices.options.find((o) => o.code === languageChoice && o.supported);
+  const language = picked?.code ?? choices.defaultCode;
 
   const steered = preset?.kind === "steered";
   const lengthS = lengthChoice ?? DEFAULT_LENGTH_S;
 
   async function submit() {
-    if (!agentId || !presetId) return;
+    if (!agentId || !presetId || !language) return;
     setSubmitting(true);
     setError("");
     try {
@@ -161,13 +163,21 @@ function RunSimulationForm({ onClose, onCreated }: Omit<Props, "open">) {
 
           <label className="flex flex-col gap-1.5">
             <span className="text-[13px] font-medium text-v-body">Caller language</span>
-            <Select aria-label="Caller language" value={language} onChange={(e) => setLanguageChoice(e.target.value)}>
-              {supported.map((code) => (
-                <option key={code} value={code}>
-                  {languageLabel(code)}
+            <Select aria-label="Caller language" value={language ?? ""} onChange={(e) => setLanguageChoice(e.target.value)}>
+              {choices.options.map((o) => (
+                <option key={o.code} value={o.code} disabled={!o.supported}>
+                  {o.supported ? o.label : `${o.label} (not available yet)`}
                 </option>
               ))}
             </Select>
+            {language === null ? (
+              <span role="alert" className="text-xs text-v-danger">
+                None of this agent&apos;s languages can be simulated yet. Supported:{" "}
+                {supported.map(languageLabel).join(", ")}.
+              </span>
+            ) : (
+              <span className="text-xs font-light text-v-muted">The languages this agent is configured for.</span>
+            )}
           </label>
 
           {steered ? (
@@ -207,7 +217,7 @@ function RunSimulationForm({ onClose, onCreated }: Omit<Props, "open">) {
         <Button variant="ghost" onClick={onClose}>
           Cancel
         </Button>
-        <Button onClick={submit} disabled={submitting || loading || !agentId || !presetId}>
+        <Button onClick={submit} disabled={submitting || loading || !agentId || !presetId || !language}>
           {submitting ? <Spinner /> : <FlaskConical className="size-4" strokeWidth={1.9} />}
           Start simulation
         </Button>
