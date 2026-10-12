@@ -106,6 +106,22 @@ def priming_line(language: str) -> str:
     return line
 
 
+def interruption_line(language: str) -> str:
+    """The short question the caller interrupts with, unless the plan supplies its own words."""
+    line = _INTERRUPTION.get(language)
+    if not line:
+        raise UnknownLanguage(f"no interruption line for language {language!r}")
+    return line
+
+
+def acknowledgement_line(language: str) -> str:
+    """The sound the caller makes in a backchannel test."""
+    line = _ACKNOWLEDGEMENT.get(language)
+    if not line:
+        raise UnknownLanguage(f"no acknowledgement line for language {language!r}")
+    return line
+
+
 def list_presets() -> List[Preset]:
     return list(_PRESETS)
 

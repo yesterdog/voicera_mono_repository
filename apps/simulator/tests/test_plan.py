@@ -1,0 +1,128 @@
+"""The call plan: strict validation, defaults, and the old scenarios as plans."""
+import pytest
+
+from apps.simulator import plan as P
+from apps.simulator.channel import MAX_CALL_S, MIN_CALL_S
+
+
+def parse(**kw):
+    return P.parse_plan({"call": {"language": "hi"}, **kw})
+
+
+def test_an_empty_plan_is_a_smooth_call_with_defaults():
+    plan = P.parse_plan({"call": {"language": "hi"}})
+    assert plan.language == "hi" and plan.length_s == 300
+    assert plan.enabled_tests() == []
+    assert plan.to_dict() == {"version": 1, "call": {"language": "hi", "length_s": 300}, "behaviours": {}}
+
+
+def test_a_bare_tick_uses_the_defaults():
+    plan = parse(behaviours={"barge_in": {"on": True}, "backchannel": {"on": True}})
+    assert plan.barge_in.after_ms == 2500 and plan.barge_in.text is None
+    assert plan.enabled_tests() == ["backchannel", "barge_in"]      # execution order
+    assert plan.to_dict()["behaviours"] == {
+        "backchannel": {"on": True},
+        "barge_in": {"on": True, "after_ms": 2500, "text": None},
+    }
+
+
+def test_a_behaviour_that_is_off_is_not_run_and_not_stored():
+    plan = parse(behaviours={"barge_in": {"on": False}})
+    assert plan.enabled_tests() == [] and plan.to_dict()["behaviours"] == {}
+
+
+def test_settings_are_taken_from_the_plan():
+    plan = P.parse_plan({"call": {"language": "mr", "length_s": 600},
+                         "behaviours": {"barge_in": {"on": True, "after_ms": 4000, "text": "थांबा"}}})
+    assert (plan.language, plan.length_s, plan.barge_in.after_ms, plan.barge_in.text) == ("mr", 600, 4000, "थांबा")
+
+
+def test_plan_round_trips_through_its_dict_form():
+    plan = parse(behaviours={"barge_in": {"on": True, "after_ms": 3000}, "backchannel": {"on": True}})
+    assert P.parse_plan(plan.to_dict()).to_dict() == plan.to_dict()
+
+
+@pytest.mark.parametrize("data,fragment", [
+    ({}, "call"),
+    ({"call": {}}, "language"),
+    ({"call": {"language": "xx"}}, "language"),
+    ({"call": {"language": "hi", "length_s": MIN_CALL_S - 1}}, "length"),
+    ({"call": {"language": "hi", "length_s": MAX_CALL_S + 1}}, "length"),
+    ({"call": {"language": "hi", "length_s": "300"}}, "length"),
+    ({"call": {"language": "hi", "length_s": True}}, "length"),
+    ({"call": {"language": "hi"}, "behaviours": {"barge_in": {"on": True, "after_ms": 100}}}, "after_ms"),
+    ({"call": {"language": "hi"}, "behaviours": {"barge_in": {"on": True, "after_ms": 600000}}}, "after_ms"),
+    ({"call": {"language": "hi"}, "behaviours": {"barge_in": {"on": True, "after_ms": 2.5}}}, "after_ms"),
+    ({"call": {"language": "hi"}, "behaviours": {"barge_in": {"on": True, "text": "  "}}}, "text"),
+    ({"call": {"language": "hi"}, "behaviours": {"barge_in": {"on": True, "text": "x" * 301}}}, "text"),
+    ({"call": {"language": "hi"}, "behaviours": {"barge_in": {"on": "yes"}}}, "on"),
+    ({"call": {"language": "hi"}, "behaviours": {"barge_in": True}}, "barge_in"),
+    ({"call": {"language": "hi"}, "behaviours": []}, "behaviours"),
+    ({"version": 2, "call": {"language": "hi"}}, "version"),
+    ([], "plan"),
+])
+def test_invalid_plans_say_what_is_wrong(data, fragment):
+    with pytest.raises(P.PlanError) as exc:
+        P.parse_plan(data)
+    assert any(fragment in problem for problem in exc.value.problems), exc.value.problems
+
+
+def test_unknown_keys_are_refused_so_a_setting_never_silently_does_nothing():
+    with pytest.raises(P.PlanError) as exc:
+        P.parse_plan({"call": {"language": "hi"}, "behaviours": {"noise": {"on": True}}, "extra": 1})
+    text = " ".join(exc.value.problems)
+    assert "noise" in text and "extra" in text
+    with pytest.raises(P.PlanError) as exc:
+        parse(behaviours={"barge_in": {"on": True, "volume": 3}})
+    assert "volume" in " ".join(exc.value.problems)
+
+
+def test_every_problem_is_reported_at_once():
+    with pytest.raises(P.PlanError) as exc:
+        P.parse_plan({"call": {"language": "xx", "length_s": 5},
+                      "behaviours": {"barge_in": {"on": True, "after_ms": 1}}})
+    assert len(exc.value.problems) == 3
+
+
+# ---- the old scenarios are plans ------------------------------------------------------------
+
+def test_the_old_scenarios_map_to_plans():
+    barge = P.plan_for_preset("barge_in", "hi")
+    assert barge.enabled_tests() == ["barge_in"] and barge.language == "hi"
+    back = P.plan_for_preset("backchannel", "mr")
+    assert back.enabled_tests() == ["backchannel"] and back.language == "mr"
+    steered = P.plan_for_preset("steered", "en", max_duration_s=120)
+    assert steered.enabled_tests() == [] and steered.length_s == 120
+
+
+def test_an_unknown_preset_or_language_is_refused():
+    with pytest.raises(ValueError):
+        P.plan_for_preset("nope", "hi")
+    with pytest.raises(ValueError):
+        P.plan_for_preset("barge_in", "xx")
+
+
+# ---- the catalogue the create page is drawn from -------------------------------------------
+
+def test_the_catalogue_describes_every_test_and_its_settings():
+    catalogue = P.catalogue()
+    ids = [t["id"] for t in catalogue["tests"]]
+    assert ids == ["barge_in", "backchannel"]
+    barge = catalogue["tests"][0]
+    assert barge["label"] and barge["description"]
+    fields = {f["key"]: f for f in barge["settings"]}
+    assert fields["after_ms"]["type"] == "milliseconds" and fields["after_ms"]["default"] == 2500
+    assert fields["after_ms"]["min"] == 500 and fields["after_ms"]["max"] == 60000
+    assert fields["text"]["type"] == "text" and fields["text"]["optional"] is True
+    assert catalogue["call"]["length_s"] == {"default": 300, "min": MIN_CALL_S, "max": MAX_CALL_S,
+                                             "options": [60, 120, 300, 600, 900, 1800]}
+    assert catalogue["call"]["languages"][:2] == ["hi", "mr"]
+
+
+def test_catalogue_defaults_are_what_the_parser_uses():
+    catalogue = P.catalogue()
+    for test in catalogue["tests"]:
+        defaults = {f["key"]: f["default"] for f in test["settings"]}
+        plan = P.parse_plan({"call": {"language": "hi"}, "behaviours": {test["id"]: {"on": True}}})
+        stored = plan.to_dict()["behaviours"][test["id"]]
+        assert {k: stored[k] for k in defaults} == defaults

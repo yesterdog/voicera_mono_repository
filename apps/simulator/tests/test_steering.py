@@ -81,7 +81,8 @@ def test_interrupting_a_speaking_agent_is_verified_like_an_automatic_barge_in(tm
     line = get_preset("steered").utterances["hi"]
     assert doc["injections"] == [{
         "kind": "interrupt", "text": line, "t_ms": pytest.approx(doc["injections"][0]["t_ms"]),
-        "agent_speaking": True, "languages": ["hi"], "segments": [{"language": "hi", "text": line}]}]
+        "agent_speaking": True, "languages": ["hi"], "source": "human",
+        "segments": [{"language": "hi", "text": line}]}]
     assert doc["caller"]["fire_ms"] == doc["injections"][0]["t_ms"]
     assert synth.calls == [(get_preset("steered").utterances["hi"], "hi")]
     assert bot.received_ms == pytest.approx(300, abs=40)
@@ -103,13 +104,12 @@ def test_a_typed_line_is_spoken_as_typed(tmp_path):
                for e in result.doc["events"])
 
 
-def test_a_call_without_an_interruption_has_nothing_to_verify(tmp_path):
+def test_a_call_where_nobody_interrupts_has_no_verdict(tmp_path):
     async def plan(ch, bot):
         await asyncio.sleep(0.5)
         ch.send({"type": "say", "text": "ठीक है"}, {"type": "finish"})
     result, *_ = steer(dict(speak_ms=300), tmp_path, plan)
-    v = result.doc["verdict"]
-    assert v["status"] == "unverified" and v["failure_reason"] == "no_interruption"
+    assert result.doc["verdict"] is None and result.doc["results"] == []
     assert result.doc["status"] == "completed"
 
 
@@ -143,10 +143,11 @@ def test_a_speech_failure_is_reported_and_the_call_goes_on(tmp_path):
     assert result.doc["status"] == "completed" and result.doc["injections"] == []
 
 
-def test_an_abandoned_call_ends_after_the_idle_timeout(tmp_path):
+def test_a_call_a_person_abandons_ends_after_the_idle_timeout(tmp_path):
     async def plan(ch, bot):
-        pass
-    result, *_ = steer(dict(speak_ms=300), tmp_path, plan, idle_timeout_s=0.6)
+        await asyncio.sleep(0.3)
+        ch.send({"type": "say", "text": "जी"})
+    result, *_ = steer(dict(speak_ms=300), tmp_path, plan, idle_timeout_s=0.8)
     assert result.doc["ended_reason"] == "idle" and result.doc["status"] == "completed"
 
 
@@ -177,15 +178,6 @@ def test_everything_that_happens_is_published_live(tmp_path):
     # nothing is published twice
     keys = [(e["t_ms"], e["name"]) for e in ch.of("event")]
     assert len(keys) == len(set(keys))
-
-
-def test_a_steered_run_needs_a_channel_and_fails_before_connecting(tmp_path):
-    async def main():
-        async with FakeBot() as bot:
-            with pytest.raises(ValueError, match="channel"):
-                await execute_run(request(bot, tmp_path), Synth())
-            assert bot.got_start is None
-    run(main())
 
 
 # ---- the length of a call: set before, extended during, shown as time remaining ----------------

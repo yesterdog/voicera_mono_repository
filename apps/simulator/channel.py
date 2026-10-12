@@ -4,7 +4,7 @@ The runner knows nothing about transport: it reads commands from, and publishes 
 events to, a ``CommandChannel``. The worker supplies one backed by Redis; tests use an
 in-memory queue.
 
-Commands (dicts): ``{"type": "say", "text": ...}``, ``{"type": "interrupt"}``,
+Commands (dicts): ``{"type": "say", "text": ...}``, ``{"type": "interrupt"}`` (optionally ``"text"``),
 ``{"type": "extend", "seconds": N}`` (add time to the call), ``{"type": "finish"}``.
 Anything else is rejected, never fatal.
 """
@@ -34,7 +34,13 @@ def validate_command(command: Any) -> Optional[str]:
     if not isinstance(command, dict):
         return "A command must be an object."
     kind = command.get("type")
-    if kind in ("interrupt", "finish"):
+    if kind == "finish":
+        return None
+    if kind == "interrupt":      # optionally with the caller's own words
+        text = command.get("text")
+        if text is not None and (not isinstance(text, str) or not text.strip()
+                                 or len(text.strip()) > MAX_SAY_CHARS):
+            return f"The interruption must be 1 to {MAX_SAY_CHARS} characters, or left out."
         return None
     if kind == "extend":
         seconds = command.get("seconds")

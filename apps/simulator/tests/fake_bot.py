@@ -35,6 +35,7 @@ class FakeBot:
         self.received_ms = 0.0        # non-silent caller audio only
         self.received_total_ms = 0.0  # everything, including keepalive silence
         self.got_start = None
+        self.closed = False
         self.headers = None
         self.url = None
         self._server = None
@@ -104,6 +105,7 @@ class FakeBot:
             await ws.send(json.dumps({"event": "bot_event", "t_ms": 1.0, **extra}))
         speaker = asyncio.create_task(self._speak(ws))
         loud = 0.0
+        run_counts = True
         try:
             async for raw in ws:
                 m = json.loads(raw)
@@ -116,12 +118,18 @@ class FakeBot:
                 self.received_total_ms += ms
                 if not audio.is_silent(pcm):
                     self.received_ms += ms
+                was_quiet = loud == 0.0
                 loud = loud + ms if not audio.is_silent(pcm) else 0.0
+                if loud and was_quiet:     # a new burst of caller speech: could it interrupt the answer?
+                    run_counts = (not self._answered) or self._answer_speaking
+                if not loud:
+                    run_counts = True
                 if (self.answer_ms and speaker.done() and not self._answered and loud > 0):
                     self._answered = True
+                    run_counts = False       # the rest of this utterance is what the answer is for
                     speaker = asyncio.create_task(self._answer(ws))
                 elif (self.interruptible and not self._interrupted and not speaker.done()
-                        and (not self._answered or self._answer_speaking)
+                        and run_counts and (not self._answered or self._answer_speaking)
                         and loud > 0 and loud >= self.min_interrupt_ms):  # silence never interrupts
                     self._interrupted = True
                     self._stop = True
@@ -132,6 +140,7 @@ class FakeBot:
                     asyncio.create_task(self._reply(ws))
         finally:
             self._stop = True
+            self.closed = True
             speaker.cancel()
 
     async def _speak(self, ws):

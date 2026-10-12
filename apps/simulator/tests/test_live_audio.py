@@ -89,15 +89,13 @@ def test_the_audio_is_what_was_recorded(tmp_path):
     assert caller == audio.tone(300, 8000, amp=9000)
 
 
-def test_an_automatic_run_publishes_audio_and_events_too_and_never_reads_commands(tmp_path):
+def test_an_automatic_run_publishes_audio_and_events_too(tmp_path):
     ch = AudioChannel()
-    ch.send({"type": "finish"})                                # must be left alone
     result, _ = drive(dict(speak_ms=4000), tmp_path, ch, preset="barge_in")
     assert result.doc["verdict"]["status"] == "pass"
     assert ch.total("agent") > 0 and ch.total("caller") > 0
     assert {"started", "event", "ended"} <= {e["type"] for e in ch.out}
-    assert ch.of("ended")[0]["reason"] == "finished"
-    assert ch.q.qsize() == 1
+    assert ch.of("ended")[0]["reason"] == "tests_complete"
 
 
 def test_a_run_that_fails_says_so_on_the_live_channel(tmp_path):
