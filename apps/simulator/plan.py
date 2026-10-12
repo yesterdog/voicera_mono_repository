@@ -9,14 +9,12 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from . import languages
-from .channel import MAX_CALL_S, MAX_SAY_CHARS, MIN_CALL_S
+from .channel import (DEFAULT_AFTER_MS, MAX_AFTER_MS, MAX_CALL_S, MAX_SAY_CHARS, MIN_AFTER_MS,
+                      MIN_CALL_S)
 
 VERSION = 1
 DEFAULT_LENGTH_S = 300
 LENGTH_OPTIONS_S = [60, 120, 300, 600, 900, 1800]
-DEFAULT_AFTER_MS = 2500
-MIN_AFTER_MS = 500
-MAX_AFTER_MS = 60000
 _TOP_KEYS = ("version", "call", "behaviours")
 _EXECUTION_ORDER = ("backchannel", "barge_in")    # the agent must still be talking for both
 
@@ -166,6 +164,7 @@ def catalogue() -> Dict[str, Any]:
         "tests": [
             {
                 "id": "barge_in",
+                "live": True,       # can be switched on during a call
                 "label": "Barge-in",
                 "description": "The caller interrupts the agent mid-sentence. The agent should stop quickly "
                                "and answer.",
@@ -180,6 +179,7 @@ def catalogue() -> Dict[str, Any]:
             },
             {
                 "id": "backchannel",
+                "live": False,      # only a plan (for CI) runs it
                 "label": "Backchannel (should not interrupt)",
                 "description": "The caller makes a short acknowledging sound while the agent talks. A "
                                "well-tuned agent keeps going.",

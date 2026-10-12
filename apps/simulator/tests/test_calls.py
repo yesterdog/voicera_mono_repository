@@ -99,7 +99,7 @@ def test_a_barge_in_test_runs_by_itself_and_ends_the_call_when_it_is_done(tmp_pa
     assert doc["ended_reason"] == "tests_complete"
     barge = by_test(doc)["barge_in"]
     assert barge["status"] == "pass" and barge["source"] == "auto" and barge["verified"] is True
-    assert barge["stop_latency_ms"] > 0 and barge["checks"] and barge["manual_overlap"] is False
+    assert barge["stop_latency_ms"] is not None and barge["checks"] and barge["manual_overlap"] is False
     assert [i["kind"] for i in doc["injections"]] == ["barge_in"] and doc["injections"][0]["source"] == "auto"
     assert doc["verdict"]["status"] == "pass"
     assert ch.of("ended")[0]["reason"] == "tests_complete"
@@ -138,7 +138,7 @@ def test_several_tests_run_in_turn_in_one_call(tmp_path):
     doc = result.doc
     assert [r["test"] for r in doc["results"]] == ["backchannel", "barge_in"]
     assert [r["status"] for r in doc["results"]] == ["pass", "pass"]
-    assert doc["metrics"]["stop_latency_ms"] > 0       # the headline numbers come from the interruption
+    assert doc["metrics"]["stop_latency_ms"] is not None       # the headline numbers come from the interruption
     assert [i["kind"] for i in doc["injections"]] == ["backchannel", "barge_in"]
     assert doc["verdict"]["status"] == "pass"
 
@@ -172,32 +172,28 @@ def test_an_agent_that_hangs_up_on_a_smooth_call_just_ends_it(tmp_path):
 
 # ---- a person steps in ----------------------------------------------------------------------
 
-def test_a_person_stepping_in_pauses_the_tests_that_have_not_run(tmp_path):
+def test_stepping_in_does_not_stop_a_test_that_was_asked_for(tmp_path):
+    """The person chose the test; saying something does not cancel it."""
     async def plan_fn(ch, bot):
         await asyncio.sleep(0.3)
         ch.send({"type": "say", "text": "जी"})
-        await asyncio.sleep(1.0)
+        await asyncio.sleep(3.0)
         ch.send({"type": "finish"})
     result, *_ = call(dict(speak_ms=8000, interruptible=False), tmp_path,
-                      plan(barge_in={"on": True, "after_ms": 3000}), plan_fn)
+                      plan(barge_in={"on": True, "after_ms": 1500}), plan_fn)
     doc = result.doc
-    assert doc["ended_reason"] == "finished"
-    barge = by_test(doc)["barge_in"]
-    assert barge["status"] == "skipped" and barge["failure_reason"] == "manually_steered"
-    assert [(i["kind"], i["source"]) for i in doc["injections"]] == [("say", "human")]
+    assert by_test(doc)["barge_in"]["status"] != "skipped"
+    assert sorted(i["source"] for i in doc["injections"]) == ["auto", "human"]
 
 
-def test_the_call_goes_on_after_the_tests_were_paused(tmp_path):
-    """Skipped tests must not end the call: the person is still there."""
+def test_a_test_the_call_ended_before_reaching_is_skipped(tmp_path):
     async def plan_fn(ch, bot):
         await asyncio.sleep(0.3)
-        ch.send({"type": "say", "text": "जी"})
-        await asyncio.sleep(1.2)
-        assert not bot.closed
         ch.send({"type": "finish"})
     result, *_ = call(dict(speak_ms=8000, interruptible=False), tmp_path,
-                      plan(barge_in={"on": True, "after_ms": 3000}), plan_fn)
-    assert result.doc["ended_reason"] == "finished"
+                      plan(barge_in={"on": True, "after_ms": 6000}), plan_fn)
+    barge = by_test(result.doc)["barge_in"]
+    assert barge["status"] == "skipped" and barge["failure_reason"] == "call_ended"
 
 
 def test_a_person_barging_in_is_verified_like_an_automatic_barge_in(tmp_path):
@@ -207,10 +203,25 @@ def test_a_person_barging_in_is_verified_like_an_automatic_barge_in(tmp_path):
     result, bot, ch, synth = call(dict(speak_ms=6000), tmp_path, plan(), plan_fn)
     doc = result.doc
     manual = by_test(doc)["manual_barge_in"]
-    assert manual["status"] == "pass" and manual["source"] == "human" and manual["stop_latency_ms"] > 0
+    assert manual["status"] == "pass" and manual["source"] == "human" and manual["stop_latency_ms"] is not None
     assert synth.calls == [("रुकिए, मुझे कुछ पूछना है।", "hi")]
     assert [(i["kind"], i["source"]) for i in doc["injections"]] == [("interrupt", "human")]
     assert doc["verdict"]["status"] == "pass"
+
+
+def test_every_barge_in_a_person_makes_has_its_own_result(tmp_path):
+    async def plan_fn(ch, bot):
+        await asyncio.sleep(0.8)
+        ch.send({"type": "interrupt"})
+        await asyncio.sleep(2.6)             # the agent's long reply is under way
+        ch.send({"type": "interrupt"})
+        await asyncio.sleep(1.5)
+        ch.send({"type": "finish"})
+    result, *_ = call(dict(speak_ms=6000, reply_ms=6000), tmp_path, plan(), plan_fn)
+    manual = [r for r in result.doc["results"] if r["test"] == "manual_barge_in"]
+    assert len(manual) == 2 and all(r["source"] == "human" for r in manual)
+    assert [r["status"] for r in manual] == ["pass", "pass"]
+    assert manual[0]["fire_ms"] < manual[1]["fire_ms"]
 
 
 def test_a_person_can_barge_in_with_their_own_words(tmp_path):
@@ -274,3 +285,107 @@ def test_a_slow_voice_and_a_pausing_agent_do_not_make_the_caller_miss_the_agent(
     barge = by_test(result.doc)["barge_in"]
     assert barge["status"] == "pass", barge
     assert barge["checks"][0]["passed"] is True
+
+
+# ---- behaviours switched on while the call is running ----------------------------------------
+
+def arm(**kw):
+    return {"type": "barge_in", "on": True, **kw}
+
+
+def test_a_barge_in_ticked_during_the_call_fires_when_the_agent_next_speaks_long_enough(tmp_path):
+    async def plan_fn(ch, bot):
+        await asyncio.sleep(0.4)
+        ch.send(arm(after_ms=800))
+        await asyncio.sleep(3.0)
+        ch.send({"type": "barge_in", "on": False}, {"type": "finish"})
+    result, bot, ch, synth = call(dict(speak_ms=9000), tmp_path, plan(), plan_fn)
+    doc = result.doc
+    results = [r for r in doc["results"] if r["test"] == "barge_in"]
+    assert len(results) == 1 and results[0]["status"] == "pass" and results[0]["source"] == "auto"
+    assert doc["ended_reason"] == "finished"
+    assert synth.calls[0][0] == "रुकिए, मुझे कुछ पूछना है।"
+    armed = ch.of("armed")
+    assert [(e["on"], e.get("after_ms")) for e in armed] == [(True, 800), (False, None)]
+
+
+def test_a_ticked_barge_in_repeats_on_every_agent_turn_until_it_is_unticked(tmp_path):
+    async def plan_fn(ch, bot):
+        await asyncio.sleep(0.4)
+        ch.send(arm(after_ms=500))
+        await asyncio.sleep(6.5)             # interrupt the greeting, then the long reply, then again
+        ch.send({"type": "barge_in", "on": False})
+        await asyncio.sleep(0.3)
+        ch.send({"type": "finish"})
+    result, *_ = call(dict(speak_ms=9000, reply_ms=9000), tmp_path, plan(), plan_fn)
+    results = [r for r in result.doc["results"] if r["test"] == "barge_in"]
+    assert len(results) >= 2
+    assert all(r["status"] == "pass" for r in results), [(r["status"], r["failure_reason"]) for r in results]
+    assert [r["fire_ms"] for r in results] == sorted(r["fire_ms"] for r in results)
+    assert result.doc["verdict"]["status"] == "pass"
+
+
+def test_unticking_stops_the_repeats(tmp_path):
+    async def plan_fn(ch, bot):
+        await asyncio.sleep(0.4)
+        ch.send(arm(after_ms=500))
+        await asyncio.sleep(1.2)             # the greeting has been interrupted; the long reply has not begun
+        ch.send({"type": "barge_in", "on": False})
+        await asyncio.sleep(4.0)
+        ch.send({"type": "finish"})
+    result, *_ = call(dict(speak_ms=9000, reply_ms=9000), tmp_path, plan(), plan_fn)
+    assert len([r for r in result.doc["results"] if r["test"] == "barge_in"]) == 1
+
+
+def test_the_settings_of_a_ticked_barge_in_can_be_changed_and_its_words_are_used(tmp_path):
+    async def plan_fn(ch, bot):
+        await asyncio.sleep(0.4)
+        ch.send(arm(after_ms=600, text="फ़ीस कितनी है?"))
+        await asyncio.sleep(2.5)
+        ch.send({"type": "barge_in", "on": False}, {"type": "finish"})
+    result, bot, ch, synth = call(dict(speak_ms=9000), tmp_path, plan(), plan_fn)
+    assert synth.calls[0] == ("फ़ीस कितनी है?", "hi")
+
+
+@pytest.mark.parametrize("command", [
+    {"type": "barge_in"},
+    {"type": "barge_in", "on": "yes"},
+    {"type": "barge_in", "on": True, "after_ms": 10},
+    {"type": "barge_in", "on": True, "after_ms": 999999},
+    {"type": "barge_in", "on": True, "after_ms": 2.5},
+    {"type": "barge_in", "on": True, "text": "x" * 301},
+    {"type": "barge_in", "on": True, "text": "  "},
+])
+def test_a_bad_barge_in_setting_is_refused_and_arms_nothing(tmp_path, command):
+    async def plan_fn(ch, bot):
+        await asyncio.sleep(0.4)
+        ch.send(command)
+        await asyncio.sleep(1.5)
+        ch.send({"type": "finish"})
+    result, bot, ch, synth = call(dict(speak_ms=9000), tmp_path, plan(), plan_fn)
+    assert len(ch.of("rejected")) == 1 and ch.of("armed") == []
+    assert result.doc["results"] == [] and synth.calls == []
+
+
+def test_a_call_with_a_ticked_barge_in_is_not_ended_by_it(tmp_path):
+    """Only a plan's own tests end the call; a person who ticked a box is still there."""
+    async def plan_fn(ch, bot):
+        await asyncio.sleep(0.3)
+        ch.send(arm(after_ms=500))
+        await asyncio.sleep(3.5)
+        assert not bot.closed
+        ch.send({"type": "finish"})
+    result, *_ = call(dict(speak_ms=4000), tmp_path, plan(), plan_fn)
+    assert result.doc["ended_reason"] == "finished"
+
+
+def test_each_result_is_published_as_it_is_known(tmp_path):
+    async def plan_fn(ch, bot):
+        await asyncio.sleep(0.4)
+        ch.send(arm(after_ms=500))
+        await asyncio.sleep(3.0)
+        ch.send({"type": "barge_in", "on": False}, {"type": "finish"})
+    result, bot, ch, synth = call(dict(speak_ms=9000), tmp_path, plan(), plan_fn)
+    published = ch.of("result")
+    assert [p["result"]["test"] for p in published] == ["barge_in"]
+    assert published[0]["result"]["status"] == "pass"

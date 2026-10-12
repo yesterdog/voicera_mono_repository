@@ -5,7 +5,8 @@ events to, a ``CommandChannel``. The worker supplies one backed by Redis; tests 
 in-memory queue.
 
 Commands (dicts): ``{"type": "say", "text": ...}``, ``{"type": "interrupt"}`` (optionally ``"text"``),
-``{"type": "extend", "seconds": N}`` (add time to the call), ``{"type": "finish"}``.
+``{"type": "barge_in", "on": bool, "after_ms": N, "text": ...}`` (switch the automatic barge-in
+on or off), ``{"type": "extend", "seconds": N}`` (add time to the call), ``{"type": "finish"}``.
 Anything else is rejected, never fatal.
 """
 from typing import Any, Dict, Optional, Protocol
@@ -15,6 +16,9 @@ MIN_CALL_S = 30         # shortest call a person can ask for
 MAX_CALL_S = 1800       # longest call, extensions included (30 minutes)
 MIN_EXTEND_S = 10
 MAX_EXTEND_S = 600
+MIN_AFTER_MS = 500      # barge-in: how long the agent must have spoken before the caller interrupts
+MAX_AFTER_MS = 60000
+DEFAULT_AFTER_MS = 2500
 
 
 class CommandChannel(Protocol):
@@ -42,6 +46,20 @@ def validate_command(command: Any) -> Optional[str]:
                                  or len(text.strip()) > MAX_SAY_CHARS):
             return f"The interruption must be 1 to {MAX_SAY_CHARS} characters, or left out."
         return None
+    if kind == "barge_in":       # switch the automatic barge-in on or off while the call runs
+        on = command.get("on")
+        if not isinstance(on, bool):
+            return "Say whether the barge-in is on or off."
+        if not on:
+            return None
+        after = command.get("after_ms", DEFAULT_AFTER_MS)
+        if isinstance(after, bool) or not isinstance(after, int) or not MIN_AFTER_MS <= after <= MAX_AFTER_MS:
+            return f"Interrupt after a whole number of milliseconds from {MIN_AFTER_MS} to {MAX_AFTER_MS}."
+        text = command.get("text")
+        if text is not None and (not isinstance(text, str) or not text.strip()
+                                 or len(text.strip()) > MAX_SAY_CHARS):
+            return f"The interruption must be 1 to {MAX_SAY_CHARS} characters, or left out."
+        return None
     if kind == "extend":
         seconds = command.get("seconds")
         if isinstance(seconds, bool) or not isinstance(seconds, int):
@@ -56,4 +74,4 @@ def validate_command(command: Any) -> Optional[str]:
         if len(text.strip()) > MAX_SAY_CHARS:
             return f"The line is too long: at most {MAX_SAY_CHARS} characters."
         return None
-    return f"Unknown command {kind!r}; expected say, interrupt, extend or finish."
+    return f"Unknown command {kind!r}; expected say, interrupt, barge_in, extend or finish."

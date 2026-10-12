@@ -91,6 +91,8 @@ class SimulatorCommand(BaseModel):
     type: str
     text: Optional[str] = None
     seconds: Optional[StrictInt] = None
+    on: Optional[bool] = None
+    after_ms: Optional[StrictInt] = None
 
 
 class SimulatorLive(BaseModel):

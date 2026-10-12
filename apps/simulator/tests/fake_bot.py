@@ -137,7 +137,8 @@ class FakeBot:
                         await ws.send(json.dumps({"event": "clearAudio", "streamId": "s"}))
                     await self._ev(ws, "interruption")
                     await self._ev(ws, "bot_stopped_speaking")
-                    asyncio.create_task(self._reply(ws))
+                    run_counts = False       # the rest of this burst is what the reply answers
+                    speaker = asyncio.create_task(self._reply(ws))   # a reply can itself be interrupted
         finally:
             self._stop = True
             self.closed = True
@@ -161,6 +162,7 @@ class FakeBot:
         await asyncio.sleep(0.8)  # STT+LLM+TTS latency; realistic replies start later than
                                    # UTTERANCE_GAP_MS, which the no-signal verdict relies on
         self._stop = False
+        self._interrupted = False     # the reply is a new turn that can be interrupted in its turn
         transcript = json.dumps({"event": "transcript", "role": "assistant",
                                  "content": "ज़रूर, मैं लिंक भेजती हूँ।", "timestamp": "t",
                                  "interrupted": False})

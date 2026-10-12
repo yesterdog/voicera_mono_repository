@@ -19,7 +19,8 @@ from .mixed_speech import speak_mixed
 from .observe import (agent_stopped, agent_utterance_ms, await_playout_end, await_reaction,
                       await_reply, await_reply_end)
 from .playout import UTTERANCE_GAP_MS
-from .plan import DEFAULT_AFTER_MS, Plan
+from .channel import DEFAULT_AFTER_MS
+from .plan import Plan
 from .record import describe_connection_error, failed, metrics as measure, r, record_outputs
 from .session import Session
 from .verifier import verify_backchannel, verify_barge_in
@@ -68,12 +69,13 @@ class Call:
         self.began = self.loop.time()
         self.limit_s = float(req.max_duration_s if req.max_duration_s is not None else plan.length_s)
         self.human_seen = False       # any command arrived: someone is there
-        self.human_active = False     # the person spoke: tests that have not run are paused
+        self.barge_armed: Optional[Dict[str, Any]] = None    # the automatic barge-in, while it is ticked
+        self.live_task: Optional["asyncio.Task"] = None
+        self.pending: List["asyncio.Task"] = []              # measurements of a person's own barge-ins
         self.stopping = False
         self.failed = False
         self.lock = asyncio.Lock()    # the caller never talks over itself
         self.results: List[Dict[str, Any]] = []
-        self.last_manual: Optional[Fired] = None
 
     # ---- shared helpers ------------------------------------------------------------------
 
@@ -93,11 +95,13 @@ class Call:
         except Exception:
             pass
 
-    async def wait(self, pred, timeout: float) -> bool:
-        """Wait for ``pred``. False if a person stepped in or the call is ending first; raises
+    async def wait(self, pred, timeout: float, abort=None) -> bool:
+        """Wait for ``pred``. False if the call is ending (or ``abort()`` becomes true) first; raises
         ``TimeoutError`` / ``ConnectionError`` like the session's own wait."""
-        await self.s.wait_for(lambda: self.human_active or self.stopping or pred(), timeout=timeout)
-        return not (self.human_active or self.stopping)
+        def stop() -> bool:
+            return self.stopping or (abort is not None and abort())
+        await self.s.wait_for(lambda: stop() or pred(), timeout=timeout)
+        return not stop()
 
     async def prepare(self, text: str):
         """Turn a line into audio ahead of time, so firing it later costs no synthesis delay."""
@@ -133,22 +137,32 @@ class Call:
     def _note_fire(self, fired: Fired) -> None:
         self.doc["caller"].update(text=fired.text, fire_ms=r(fired.fire), end_ms=r(fired.end))
 
-    def _skip(self, tests: List[str]) -> None:
-        reason = "manually_steered" if self.human_active else "call_ended"
-        self.results += [_skipped(test, reason) for test in tests]
+    async def _skip(self, tests: List[str]) -> None:
+        for test in tests:
+            await self.add_result(_skipped(test, "call_ended"))
+
+    async def add_result(self, result: Dict[str, Any]) -> None:
+        """Record a result and tell anyone watching, as soon as it is known."""
+        self.results.append(result)
+        await self._publish({"type": "result", "result": result})
 
     # ---- observing one interruption or acknowledgement -----------------------------------
 
     def _mark_overlap(self, result: Dict[str, Any], fire: float, until: float) -> None:
-        result["manual_overlap"] = result["source"] == "auto" and any(
-            inj["source"] == "human" and fire <= inj["t_ms"] <= until for inj in self.doc["injections"])
+        """Flag a measurement during which the caller said something else: a person's words, or a second
+        interruption, can change what the agent does."""
+        others = [inj for inj in self.doc["injections"] if r(fire) < inj["t_ms"] <= until]
+        result["manual_overlap"] = any(inj["source"] == "human" or result["source"] == "human" for inj in others)
 
-    async def observe_barge_in(self, fired: Fired, test: str, source: str) -> Dict[str, Any]:
+    async def observe_barge_in(self, fired: Fired, test: str, source: str,
+                               settle: bool = True) -> Dict[str, Any]:
+        """Measure how the agent reacted. ``settle`` also lets the whole reply finish (and be heard)
+        before measuring; a call that carries on afterwards does not need that."""
         s, req = self.s, self.req
         sig = await await_reaction(s, fired.fire, req.reaction_timeout_s)
         if sig is not None:
             reply = await await_reply(s, sig.t_ms, req.reply_wait_s)
-            if reply is not None:
+            if reply is not None and settle:
                 await await_reply_end(s, reply.t_ms, req.reply_wait_s)
                 await await_playout_end(s, req.playout_wait_s)
         until = s.now_ms()
@@ -176,46 +190,54 @@ class Call:
 
     # ---- the tests that run by themselves ------------------------------------------------
 
-    async def reach_speaking(self, after_ms: int) -> str:
+    async def _cannot(self, message: str, soft: bool) -> str:
+        """The agent cannot be brought to the point a test needs. A plan's test fails the call; a behaviour
+        a person ticked only tells them, and tries again."""
+        if soft:
+            await self._publish({"type": "notice", "text": message})
+        else:
+            self.fail(message)
+        return "failed"
+
+    async def reach_speaking(self, after_ms: int, abort=None, soft: bool = False) -> str:
         """Get the agent to the point where it has talked ``after_ms`` and is still talking.
 
         A short greeting ends before that; the caller then asks the agent to say more (once) so
-        there is a long answer to work with. Returns ``"ready"``, ``"paused"`` (a person stepped
-        in, or the call is ending) or ``"failed"`` (the reason is recorded).
+        there is a long answer to work with. Returns ``"ready"``, ``"paused"`` (``abort()`` became
+        true, or the call is ending) or ``"failed"`` (the reason is recorded, or sent as a notice when
+        ``soft``).
         """
         s, req = self.s, self.req
         reached = lambda: s.bot_speech_ms() >= after_ms and self.audible_now()  # noqa: E731
         try:
-            if not await self.wait(lambda: reached() or agent_stopped(s), req.greeting_timeout_s):
+            if not await self.wait(lambda: reached() or agent_stopped(s), req.greeting_timeout_s, abort):
                 return "paused"
-            if not reached() and not await self.wait(reached, req.followup_grace_s):
+            if not reached() and not await self.wait(reached, req.followup_grace_s, abort):
                 return "paused"
             return "ready"
         except TimeoutError:
             if not agent_stopped(s):    # never started, or still talking in a way we cannot time
-                self.fail(f"The agent did not start speaking within {req.greeting_timeout_s:.0f} s, so "
-                          f"there was nothing to interrupt (it needs at least {after_ms} ms of speech).")
-                return "failed"
+                return await self._cannot(
+                    f"The agent did not start speaking within {req.greeting_timeout_s:.0f} s, so there was "
+                    f"nothing to interrupt (it needs at least {after_ms} ms of speech).", soft)
         except ConnectionError as exc:
-            self.fail(describe_connection_error(exc))
-            return "failed"
+            return await self._cannot(describe_connection_error(exc), soft)
 
         spoke_ms = agent_utterance_ms(s)
         try:
             await self.speak(presets.priming_line(self.language), "priming", "auto")
         except SpeechFailed as exc:
-            self.fail(str(exc))
-            return "failed"
+            return await self._cannot(str(exc), soft)
         self.doc["caller"]["primed"] = True
         try:
-            return "ready" if await self.wait(reached, req.prime_timeout_s) else "paused"
+            return "ready" if await self.wait(reached, req.prime_timeout_s, abort) else "paused"
         except TimeoutError:
-            self.fail(f"The agent's greeting lasted {spoke_ms:.0f} ms, shorter than the {after_ms} ms "
-                      f"needed to interrupt it. The caller asked it to say more, but it did not "
-                      f"speak for {after_ms} ms within {req.prime_timeout_s:.0f} s.")
+            return await self._cannot(
+                f"The agent's last turn lasted {spoke_ms:.0f} ms, shorter than the {after_ms} ms needed to "
+                f"interrupt it. The caller asked it to say more, but it did not speak for {after_ms} ms "
+                f"within {req.prime_timeout_s:.0f} s.", soft)
         except ConnectionError as exc:
-            self.fail(describe_connection_error(exc))
-        return "failed"
+            return await self._cannot(describe_connection_error(exc), soft)
 
     def _after_ms(self, test: str) -> int:
         if self.req.trigger_after_ms is not None:
@@ -228,10 +250,11 @@ class Call:
         return presets.acknowledgement_line(self.language)
 
     async def run_auto(self) -> None:
+        """The plan's own tests, one after another, each once."""
         tests = self.plan.enabled_tests()
         for index, test in enumerate(tests):
-            if self.human_active or self.stopping:
-                self._skip(tests[index:])
+            if self.stopping:
+                await self._skip(tests[index:])
                 return
             line = self._line(test)
             try:
@@ -242,14 +265,46 @@ class Call:
             state = await self.reach_speaking(self._after_ms(test))
             if state == "failed":
                 return
-            if state == "paused" or self.human_active or self.stopping:
-                self._skip(tests[index:])
+            if state == "paused" or self.stopping:
+                await self._skip(tests[index:])
                 return
             fired = await self.send(prepared, line, test, "auto")
             self.s.events.add(fired.fire, "testbot", "barge_in_fired")
             self._note_fire(fired)
-            self.results.append(await (self.observe_barge_in(fired, "barge_in", "auto")
-                                       if test == "barge_in" else self.observe_backchannel(fired)))
+            await self.add_result(await (self.observe_barge_in(fired, "barge_in", "auto")
+                                         if test == "barge_in" else self.observe_backchannel(fired)))
+
+    async def run_live_barge_in(self) -> None:
+        """The automatic barge-in a person ticked during the call: interrupt every agent turn that lasts
+        long enough, until it is unticked. Each interruption has its own result."""
+        while self.barge_armed is not None and not self.stopping:
+            cfg = self.barge_armed
+            line = cfg["text"] or presets.interruption_line(self.language)
+            try:
+                prepared = await self.prepare(line)
+            except SpeechFailed as exc:
+                await self._publish({"type": "notice", "text": str(exc)})
+                await self._set_barge_in(None)
+                return
+            state = await self.reach_speaking(cfg["after_ms"], abort=lambda: self.barge_armed is not cfg,
+                                              soft=True)
+            if state == "paused":
+                continue                                  # unticked, or the settings changed: start over
+            if state == "failed":
+                await asyncio.sleep(1.0)                  # the person was told; try again shortly
+                continue
+            fired = await self.send(prepared, line, "barge_in", "auto")
+            self.s.events.add(fired.fire, "testbot", "barge_in_fired")
+            self._note_fire(fired)
+            await self.add_result(await self.observe_barge_in(fired, "barge_in", "auto", settle=False))
+
+    async def _set_barge_in(self, cfg: Optional[Dict[str, Any]]) -> None:
+        self.barge_armed = cfg
+        await self._publish({"type": "armed", "behaviour": "barge_in", "on": cfg is not None,
+                             **({"after_ms": cfg["after_ms"], "text": cfg["text"]} if cfg else {})})
+
+    async def _observe_manual(self, fired: Fired) -> None:
+        await self.add_result(await self.observe_barge_in(fired, "manual_barge_in", "human", settle=False))
 
     # ---- a person steps in ---------------------------------------------------------------
 
@@ -273,6 +328,15 @@ class Call:
             if self.pump is not None:
                 await self.pump.publish_time()
             return None
+        if kind == "barge_in":
+            if command["on"]:
+                await self._set_barge_in({"after_ms": command.get("after_ms", DEFAULT_AFTER_MS),
+                                          "text": (command.get("text") or "").strip() or None})
+                if self.live_task is None or self.live_task.done():
+                    self.live_task = asyncio.create_task(self.run_live_barge_in())
+            else:
+                await self._set_barge_in(None)
+            return None
         interrupting = kind == "interrupt"
         text = (command.get("text") or "").strip() if interrupting else command["text"].strip()
         if interrupting and not text:
@@ -282,11 +346,10 @@ class Call:
         except SpeechFailed as exc:
             await self._publish({"type": "rejected", "reason": str(exc)})
             return None
-        self.human_active = True
         if interrupting:
             self.s.events.add(fired.fire, "testbot", "barge_in_fired")
-            self.last_manual = fired
             self._note_fire(fired)
+            self.pending.append(asyncio.create_task(self._observe_manual(fired)))
         else:
             self.s.events.add(fired.fire, "testbot", "human_say", text=text)
         return None
@@ -302,7 +365,7 @@ class Call:
             auto_done = auto is None or auto.done()
             if self.failed:
                 return "failed"
-            if auto is not None and auto_done and not self.human_active:
+            if auto is not None and auto_done and not self.human_seen and self.barge_armed is None:
                 return "tests_complete"
             if self.s.close_info is not None and auto_done:
                 return "hung_up"
@@ -331,20 +394,25 @@ async def run_call(req, plan: Plan, synth, s: Session, doc: Dict[str, Any],
         reason = await call.command_loop(auto)
     finally:
         call.stopping = True
+    call.barge_armed = None
     if auto is not None:      # let a test that is already being observed finish; the rest is skipped
         bound = req.reaction_timeout_s + 2 * req.reply_wait_s + req.playout_wait_s + BACKCHANNEL_HOLD_S + 5
         try:
             await asyncio.wait_for(asyncio.shield(auto), timeout=bound)
         except (asyncio.TimeoutError, Exception):
             auto.cancel()
+    # measurements already under way (a person's barge-ins, the ticked barge-in's last one) finish first
+    unfinished = [t for t in [call.live_task, *call.pending] if t is not None and not t.done()]
+    if unfinished:
+        _, still = await asyncio.wait(unfinished, timeout=req.reaction_timeout_s + req.reply_wait_s + 5)
+        for task in still:
+            task.cancel()
     if call.failed:
         doc["ended_reason"] = "failed"
         return
     doc["ended_reason"] = reason
 
-    if call.last_manual is not None:
-        call.results.append(await call.observe_barge_in(call.last_manual, "manual_barge_in", "human"))
-    elif reason in ("finished", "idle") and s.bot_speech_ms() == 0:
+    if reason in ("finished", "idle") and s.bot_speech_ms() == 0:
         await await_playout_end(s, req.playout_wait_s)       # generated, but not yet heard
 
     duration = s.now_ms()

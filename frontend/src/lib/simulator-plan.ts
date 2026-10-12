@@ -14,6 +14,8 @@ export interface CatalogueField {
 
 export interface CatalogueTest {
   id: string;
+  /** Whether it can be switched on during a call. */
+  live: boolean;
   label: string;
   description: string;
   settings: CatalogueField[];
@@ -143,4 +145,34 @@ export function planForRun(run: {
     call: { language: run.language, length_s: run.max_duration_s ?? 300 },
     behaviours: behaviour ? { [behaviour]: { on: true } } : {},
   };
+}
+
+export function liveBehaviours(catalogue: Catalogue): CatalogueTest[] {
+  return catalogue.tests.filter((t) => t.live);
+}
+
+export interface ArmCommand {
+  type: "barge_in";
+  on: boolean;
+  after_ms?: number;
+  text?: string;
+}
+
+/** The command that switches a live behaviour on (with the settings shown) or off. */
+export function armCommand(draft: PlanDraft, catalogue: Catalogue, id: string, on: boolean): ArmCommand {
+  const test = liveBehaviours(catalogue).find((t) => t.id === id);
+  if (!test) throw new Error(`${id} cannot be switched on during a call`);
+  const command: ArmCommand = { type: "barge_in", on };
+  if (!on) return command;
+  const values = draft.tests[id]?.values ?? {};
+  for (const field of test.settings) {
+    const value = values[field.key] ?? "";
+    if (field.type === "milliseconds") {
+      const seconds = parseSeconds(value);
+      if (seconds !== null) command.after_ms = Math.round(seconds * 1000);
+    } else if (value.trim() !== "") {
+      command.text = value.trim();
+    }
+  }
+  return command;
 }

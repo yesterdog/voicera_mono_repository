@@ -11,16 +11,15 @@ Status: the testbot, the runtime support, the API, the background job and the **
 
 ## The Simulator page
 
-Open **Simulator** in the sidebar and press **New call**. This opens a page (there is no pop-up): pick the agent, the caller's language, the call length, and tick what to test. The language dropdown lists the agent's own languages first, then every other language the caller can speak, so an agent can also be tried with a caller it was not built for; choosing one the agent is not configured for shows a caution.
+Open **Simulator** in the sidebar and press **New call**. This opens a page (there is no pop-up): pick the agent, the caller's language, and the call length, then **Start call**. The language dropdown lists the agent's own languages first, then every other language the caller can speak, so an agent can also be tried with a caller it was not built for; choosing one the agent is not configured for shows a caution.
 
-**A call is smooth by default.** With nothing ticked the caller just listens and never interrupts. Tick a test and it runs by itself during the call. Whatever you tick, you can step into the call yourself at any time (see *Stepping into a call*).
+**The caller listens to the whole call.** Nothing happens by itself. Everything else is switched on during the call, from the live panel on the run page:
 
-| Test | The caller | A good agent |
-| --- | --- | --- |
-| Barge-in | Interrupts the agent mid-sentence (after 2.5 s of agent speech by default; the time and the words are settings). | Stops quickly and answers. |
-| Backchannel | Makes a short acknowledging sound ("हाँ", "हो"). | Keeps going. |
+- **Automatic barge-in** (a tick box with its settings: how long the agent must have spoken, and optionally the caller's own words). While it is ticked, the caller interrupts **every** agent turn that lasts long enough, and each interruption gets its own result. If the agent stops short of the set time, the caller asks it to say more so there is a turn to interrupt. Untick it to stop; change a setting and press *Update settings* to apply it.
+- **Barge in** (a button) at any moment, with your own words or, with an empty box, a short question. Every barge-in you make is measured and gets its own result.
+- **Say it**, **+1 min / +5 min** and **End call**.
 
-Each ticked test has its own result on the run page; the list shows the worst one. When all ticked tests have run, the call ends by itself. A call with nothing ticked runs to its length or until you end it.
+Each interruption's result appears in the live panel as it is known, and in the **Tests** card on the run page; the call's verdict is the worst result, and a call with none has no verdict (shown as *Completed*).
 
 **List.** Filter by date range, who created the run, language (multi-select), result, status and agent. Rows refresh by themselves while a run is in progress.
 
@@ -47,7 +46,7 @@ All routes are under `/api/v1/simulator`, authenticated with the user's token an
 | GET | `/runs/creators` | Who has created runs, with counts (for the filter). |
 | GET | `/runs/{run_id}` | The full run: verdict, metrics, timeline events, transcripts and waveform. `can_manage` says whether the caller may delete it. |
 | GET | `/runs/{run_id}/audio/{track}` | The recorded audio as WAV; `track` is `mixed`, `bot` or `testbot`. |
-| POST | `/runs/{run_id}/commands` | Steer a running **assisted** call: `{type: "say", text}` (at most 300 characters), `{type: "interrupt"}` (optionally with `text`), `{type: "extend", seconds}` (10–600) or `{type: "finish"}`. The creator or an admin only; 409 if the run is not a running assisted call, 429 if 20 commands are already waiting. |
+| POST | `/runs/{run_id}/commands` | Step into a running call: `{type: "say", text}` (at most 300 characters), `{type: "interrupt"}` (optionally with `text`), `{type: "barge_in", on, after_ms?, text?}` (switch the automatic barge-in on or off), `{type: "extend", seconds}` (10–600) or `{type: "finish"}`. The creator or an admin only; 409 if the run is not a running assisted call, 429 if 20 commands are already waiting. |
 | GET | `/runs/{run_id}/live?after=N` | What is happening on a queued or running call: events from position `N`, the position to ask for next, and the run's status. Anyone in the organisation can watch. |
 | POST | `/runs/{run_id}/listen-ticket` | A one-minute ticket for the audio stream of a queued or running call (409 once it has ended). The ticket names one run and carries no `sub`, so it is not a login token. |
 | WS | `/runs/{run_id}/listen?ticket=` | The call's audio, live (see *Listening live*). |
@@ -57,7 +56,7 @@ Runs are stored in the `SimulatorRuns` collection and the audio in MinIO under `
 
 ## The call plan
 
-A call is described by a **plan**, a small document the New call page builds and the API accepts directly (`apps/simulator/plan.py` validates it and `GET /simulator/catalogue` describes everything it can hold, so the page draws its form from the catalogue and a new test needs no page code):
+A call is described by a **plan**, a small document. The New call page sends only the call part (language, length) and switches behaviours on during the call by sending commands; the API also accepts a plan with `behaviours` that run from the start (once each), which is how a scripted or CI run works. `GET /simulator/catalogue` lists the behaviours, their settings and which can be switched on during a call (`live`) (`apps/simulator/plan.py` validates it and `GET /simulator/catalogue` describes everything it can hold, so the page draws its form from the catalogue and a new test needs no page code):
 
 ```json
 {
@@ -72,13 +71,13 @@ A call is described by a **plan**, a small document the New call page builds and
 
 An empty `behaviours` is a smooth call. Unknown keys and out-of-range values are refused with every problem listed, so a setting never silently does nothing. The run stores the resolved plan it ran with. The old scenarios (`preset` + `language`) are still accepted by the API and are converted to plans.
 
-Tests run in order (backchannel, then barge-in) as the agent keeps talking; if the agent's greeting is too short, the caller first asks it to say more. A line is prepared while the caller waits and is fired only while the agent can be heard, so the result measures the agent and not the caller's timing. Each test ends in a result (`pass`, `fail`, `warn`, `invalid`, `unverified` or `skipped`); the call's verdict is the worst.
+A plan's own tests run in order (backchannel, then barge-in), once each, and end the call when they are done; if the agent's greeting is too short, the caller first asks it to say more. A line is prepared while the caller waits and is fired only while the agent can be heard, so the result measures the agent and not the caller's timing. Each test ends in a result (`pass`, `fail`, `warn`, `invalid`, `unverified` or `skipped`); the call's verdict is the worst.
 
 ## Stepping into a call
 
 You can step into any call while it runs, whatever was ticked. The run page of a running call shows the conversation as it happens, a box to say a line as the caller, **Interrupt now**, and **End call and verify**.
 
-- *Say it* speaks the typed message as a normal turn. *Barge in* speaks over the agent right now, using the typed message or, with an empty box, a short question in the call's language. *End call* stops the call. Your **last** barge-in is verified with the same checks as an automatic one (it appears as "Your barge-in"); one made while the agent was not speaking is recorded as such and does not pass. **Stepping in pauses the ticked tests that have not run yet**: they are marked *skipped (you stepped into the call)*, so a test is never reported for a call you changed, and a test already being measured when you speak is marked as possibly affected. The call is not ended for being quiet unless you took part and then went quiet for two minutes.
+- *Say it* speaks the typed message as a normal turn. *Barge in* speaks over the agent right now, using the typed message or, with an empty box, a short question in the call's language. *End call* stops the call. Each barge-in you make is verified with the same checks as an automatic one (it appears as "Your barge-in"); one made while the agent was not speaking is recorded as such and does not pass. A measurement during which you or the automatic barge-in said something else is marked as possibly affected. The call is not ended for being quiet unless you took part and then went quiet for two minutes.
 - Every line the person made the caller say is stored in `injections` and drawn in the conversation and the event log. The call ends when its time is up, when nobody sends a command for 120 s, or when the agent hangs up (`ended_reason`).
 - **Length.** The creator chooses the length before the call (1, 2, 5, 10, 15 or 30 minutes; 5 by default) and the live panel shows the time left, with **+1 min** and **+5 min** to add time while the call runs. A call can be at most 30 minutes long, extensions included; a longer extension is refused. The worker publishes the time remaining at the start, on every extension and every 5 s, and the page counts down locally between reports. Automatic runs end by themselves, so they have no length to set.
 - Mechanism: the API pushes commands onto a Redis list and the page polls `/live` (about every 0.7 s); the worker reads the commands through `RedisChannel` and publishes live events to a second list. Both lists expire after an hour and are deleted when the run ends. Polling was chosen over a WebSocket to keep authentication on the ordinary Bearer token; a WebSocket can replace it without changing the runner, which only sees the `CommandChannel` interface (`apps/simulator/channel.py`).

@@ -179,7 +179,7 @@ export function overallHeadline(run: OverallInput, replyStarted?: boolean): stri
   if (skipped === results.length) return "None of the tests ran.";
 
   const names = (statuses: string[]) =>
-    results.filter((r) => statuses.includes(r.status)).map((r) => testLabel(r.test)).join(", ");
+    [...new Set(results.filter((r) => statuses.includes(r.status)).map((r) => testLabel(r.test)))].join(", ");
   const parts = [`${passed} of ${results.length} tests passed.`];
   const failed = names(["fail", "invalid"]);
   const unclear = names(["warn", "unverified"]);

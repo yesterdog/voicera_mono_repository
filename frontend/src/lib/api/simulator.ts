@@ -227,6 +227,7 @@ export async function deleteRun(runId: string): Promise<void> {
 export type SimulatorCommand =
   | { type: "say"; text: string }
   | { type: "interrupt"; text?: string }
+  | { type: "barge_in"; on: boolean; after_ms?: number; text?: string }
   | { type: "extend"; seconds: number }
   | { type: "finish" };
 

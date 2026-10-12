@@ -120,3 +120,35 @@ def test_a_run_from_before_plans_still_shows_what_it_tested():
             env.db["SimulatorRuns"].update_one({"run_id": run["run_id"]}, {"$set": {"tests": None, "plan": None}})
             rows = {r["run_id"]: r for r in env.client.get("/api/v1/simulator/runs").json()["runs"]}
             assert rows[run["run_id"]]["tests"] == expected, kind
+
+
+def test_the_automatic_barge_in_can_be_switched_on_and_off_during_a_call():
+    with steer_env() as env:
+        run_id = start(env, {"call": {"language": "hi"}}).json()["run_id"]
+        env.db["SimulatorRuns"].update_one({"run_id": run_id}, {"$set": {"status": "running"}})
+        assert env.send(run_id, {"type": "barge_in", "on": True, "after_ms": 3000, "text": "फ़ीस?"}).status_code == 202
+        assert env.send(run_id, {"type": "barge_in", "on": False}).status_code == 202
+        from tests.test_simulator_steering_routes import pending
+        assert pending(env, run_id) == [
+            {"type": "barge_in", "on": True, "after_ms": 3000, "text": "फ़ीस?"},
+            {"type": "barge_in", "on": False},
+        ]
+
+
+@pytest.mark.parametrize("body", [
+    {"type": "barge_in"},
+    {"type": "barge_in", "on": True, "after_ms": 10},
+    {"type": "barge_in", "on": True, "after_ms": "3000"},
+    {"type": "barge_in", "on": True, "text": "x" * 301},
+])
+def test_a_bad_barge_in_setting_is_422(body):
+    with steer_env() as env:
+        run_id = start(env, {"call": {"language": "hi"}}).json()["run_id"]
+        env.db["SimulatorRuns"].update_one({"run_id": run_id}, {"$set": {"status": "running"}})
+        assert env.send(run_id, body).status_code == 422
+
+
+def test_the_catalogue_says_which_behaviours_can_be_switched_on_during_a_call():
+    with steer_env() as env:
+        tests = env.client.get("/api/v1/simulator/catalogue").json()["tests"]
+        assert {t["id"]: t["live"] for t in tests} == {"barge_in": True, "backchannel": False}

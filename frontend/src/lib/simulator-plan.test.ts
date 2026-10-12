@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   draftProblems,
+  armCommand,
   draftToPlan,
+  liveBehaviours,
   emptyDraft,
   planForRun,
   setTestOn,
@@ -18,6 +20,7 @@ const catalogue: Catalogue = {
   tests: [
     {
       id: "barge_in",
+      live: true,
       label: "Barge-in",
       description: "The caller interrupts.",
       settings: [
@@ -25,7 +28,7 @@ const catalogue: Catalogue = {
         { key: "text", label: "Words", type: "text", default: null, optional: true, max_length: 300 },
       ],
     },
-    { id: "backchannel", label: "Backchannel", description: "A short yes.", settings: [] },
+    { id: "backchannel", live: false, label: "Backchannel", description: "A short yes.", settings: [] },
   ],
 };
 
@@ -129,5 +132,37 @@ describe("planForRun", () => {
     expect(planForRun({ plan: null, language: "hi", kind: "steered", max_duration_s: 90 })).toEqual({
       version: 1, call: { language: "hi", length_s: 90 }, behaviours: {},
     });
+  });
+});
+
+
+describe("behaviours switched on during a call", () => {
+  it("offers only the behaviours that can be switched on during a call", () => {
+    expect(liveBehaviours(catalogue).map((t) => t.id)).toEqual(["barge_in"]);
+  });
+
+  it("builds the command that switches a behaviour on, with the settings shown", () => {
+    let d = emptyDraft(catalogue, "hi");
+    d = setValue(d, "barge_in", "after_ms", "4");
+    d = setValue(d, "barge_in", "text", "  फ़ीस कितनी है?  ");
+    expect(armCommand(d, catalogue, "barge_in", true)).toEqual({
+      type: "barge_in", on: true, after_ms: 4000, text: "फ़ीस कितनी है?",
+    });
+  });
+
+  it("leaves out empty words, and a bare tick sends the defaults", () => {
+    expect(armCommand(emptyDraft(catalogue, "hi"), catalogue, "barge_in", true)).toEqual({
+      type: "barge_in", on: true, after_ms: 2500,
+    });
+  });
+
+  it("switching off sends no settings", () => {
+    expect(armCommand(emptyDraft(catalogue, "hi"), catalogue, "barge_in", false)).toEqual({
+      type: "barge_in", on: false,
+    });
+  });
+
+  it("refuses to build a command for something that is not a live behaviour", () => {
+    expect(() => armCommand(emptyDraft(catalogue, "hi"), catalogue, "backchannel", true)).toThrow();
   });
 });

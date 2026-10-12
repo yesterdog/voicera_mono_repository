@@ -28,6 +28,7 @@ describe("applyLive", () => {
   it("starts empty", () => {
     expect(emptyLive).toEqual({
       lines: [], agentSpeaking: false, started: false, ended: null, notice: null, time: null,
+      armed: { barge_in: null }, results: [],
     });
   });
 
@@ -188,5 +189,28 @@ describe("call length", () => {
     expect(canExtend({ remainingS: 100, limitS: 1740, atMs: 0 }, 60)).toBe(true);
     expect(canExtend({ remainingS: 100, limitS: 1741, atMs: 0 }, 60)).toBe(false);
     expect(canExtend(null, 60)).toBe(false);
+  });
+});
+
+
+describe("behaviours switched on during the call", () => {
+  it("knows when the automatic barge-in is armed, with its settings, and when it is switched off", () => {
+    let s = applyLive(emptyLive, [{ type: "armed", behaviour: "barge_in", on: true, after_ms: 2500, text: null }]);
+    expect(s.armed.barge_in).toEqual({ after_ms: 2500, text: null });
+    s = applyLive(s, [{ type: "armed", behaviour: "barge_in", on: true, after_ms: 4000, text: "फ़ीस?" }]);
+    expect(s.armed.barge_in).toEqual({ after_ms: 4000, text: "फ़ीस?" });
+    s = applyLive(s, [{ type: "armed", behaviour: "barge_in", on: false }]);
+    expect(s.armed.barge_in).toBeNull();
+  });
+
+  it("collects each result as it is known", () => {
+    const result = { test: "barge_in", source: "auto" as const, status: "pass", failure_reason: null, stop_latency_ms: 2100 };
+    const s = applyLive(emptyLive, [{ type: "result", result }, { type: "result", result: { ...result, status: "fail" } }]);
+    expect(s.results.map((r) => r.status)).toEqual(["pass", "fail"]);
+  });
+
+  it("shows a notice from the caller, such as waiting for the agent to speak", () => {
+    const s = applyLive(emptyLive, [{ type: "notice", text: "The agent did not start speaking" }]);
+    expect(s.notice).toBe("The agent did not start speaking");
   });
 });

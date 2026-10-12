@@ -14,6 +14,15 @@ const RUNNING_LOW_S = 30;
 /** Everything the caller can say: its own tests, or what a person typed. */
 export type CallerKind = "say" | "interrupt" | "barge_in" | "backchannel" | "priming";
 
+/** One test's outcome, as published the moment it is known. */
+export interface LiveResult {
+  test: string;
+  source: "auto" | "human";
+  status: string;
+  failure_reason: string | null;
+  stop_latency_ms?: number | null;
+}
+
 export type LiveWire =
   | { type: "started"; language?: string }
   | { type: "event"; t_ms: number; source: "bot" | "testbot"; name: string; text?: string; label?: string }
@@ -28,6 +37,9 @@ export type LiveWire =
       languages?: string[];
     }
   | { type: "rejected"; reason: string }
+  | { type: "armed"; behaviour: string; on: boolean; after_ms?: number; text?: string | null }
+  | { type: "result"; result: LiveResult }
+  | { type: "notice"; text: string }
   | { type: "time"; remaining_s: number; limit_s: number }
   | { type: "extended"; seconds: number; limit_s: number }
   | { type: "ended"; reason: string }
@@ -54,6 +66,12 @@ export interface CallTime {
   atMs: number;
 }
 
+/** The settings of a behaviour that is switched on during the call. */
+export interface ArmedBargeIn {
+  after_ms: number;
+  text: string | null;
+}
+
 export interface LiveState {
   lines: LiveLine[];
   agentSpeaking: boolean;
@@ -61,10 +79,14 @@ export interface LiveState {
   ended: string | null;
   notice: string | null;
   time: CallTime | null;
+  /** Behaviours the person has switched on during the call. */
+  armed: { barge_in: ArmedBargeIn | null };
+  results: LiveResult[];
 }
 
 export const emptyLive: LiveState = {
   lines: [], agentSpeaking: false, started: false, ended: null, notice: null, time: null,
+  armed: { barge_in: null }, results: [],
 };
 
 function byTime(lines: LiveLine[]): LiveLine[] {
@@ -73,7 +95,8 @@ function byTime(lines: LiveLine[]): LiveLine[] {
 
 /** Fold new events into the state. Pure: the given state is never modified. */
 export function applyLive(state: LiveState, events: LiveWire[], nowMs = 0): LiveState {
-  let { agentSpeaking, started, ended, notice, time } = state;
+  let { agentSpeaking, started, ended, notice, time, armed } = state;
+  let results = state.results;
   let lines = state.lines.map((l) => ({ ...l }));
 
   for (const e of events) {
@@ -111,6 +134,20 @@ export function applyLive(state: LiveState, events: LiveWire[], nowMs = 0): Live
       case "rejected":
         notice = e.reason;
         break;
+      case "armed":
+        if (e.behaviour === "barge_in") {
+          armed = {
+            ...armed,
+            barge_in: e.on ? { after_ms: e.after_ms ?? 0, text: e.text ?? null } : null,
+          };
+        }
+        break;
+      case "result":
+        results = [...results, e.result];
+        break;
+      case "notice":
+        notice = e.text;
+        break;
       case "time":
         time = { remainingS: e.remaining_s, limitS: e.limit_s, atMs: nowMs };
         break;
@@ -123,7 +160,7 @@ export function applyLive(state: LiveState, events: LiveWire[], nowMs = 0): Live
     }
   }
   lines = byTime(lines);
-  return { lines, agentSpeaking, started, ended, notice, time };
+  return { lines, agentSpeaking, started, ended, notice, time, armed, results };
 }
 
 export function endedLabel(reason: string): string {

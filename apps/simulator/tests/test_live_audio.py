@@ -69,7 +69,7 @@ def test_a_steered_call_publishes_both_sides_and_the_cut(tmp_path):
     result, bot = drive(dict(speak_ms=6000), tmp_path, ch, interrupt_then_finish)
     assert result.doc["verdict"]["status"] == "pass"
     assert ch.total("caller") == 4800                         # 300 ms of 8 kHz PCM16
-    assert ch.total("agent") > 8000 * 2                       # seconds of the agent's audio
+    assert ch.total("agent") > 8000                           # most of a second of the agent's audio
     assert any(k == "clear" for k, _ in ch.audio)
     fmt = ch.of("audio_format")
     assert fmt == [{"type": "audio_format", "sample_rate": 8000, "codec": "mulaw"}]

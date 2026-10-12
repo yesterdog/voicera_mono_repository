@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Hand, Headphones, Mic, PhoneOff, Send, Square, Timer } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { LiveBehaviours } from "@/components/simulator/LiveBehaviours";
 import { Spinner } from "@/components/ui/Spinner";
 import { useLiveAudio } from "@/hooks/useLiveAudio";
 import { useLiveCall } from "@/hooks/useLiveCall";
@@ -197,6 +198,8 @@ export function LiveCall({ run }: Props) {
 
       {run.can_manage ? (
         <>
+          <LiveBehaviours language={run.language} state={state} enabled={steerable && !sending} send={send} />
+
           <form onSubmit={submitSay} className="flex flex-col gap-1.5">
             <label htmlFor="say-line" className="text-xs text-v-muted">
               Your message as the caller ({languageLabel(run.language)})
@@ -251,7 +254,7 @@ export function LiveCall({ run }: Props) {
             </Button>
             <span className="flex items-center gap-1.5 text-xs text-v-muted">
               <Mic className="size-3.5" strokeWidth={1.9} />
-              Stepping in pauses the tests that have not run yet. Your last barge-in is the one that gets verified.
+              Every barge-in you make is measured, and gets its own result.
             </span>
           </div>
         </>

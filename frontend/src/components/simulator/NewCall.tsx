@@ -11,16 +11,7 @@ import { listAgents } from "@/lib/api-client";
 import type { AgentApiResponse } from "@/lib/api-types";
 import { ApiError } from "@/lib/api/http";
 import { createRun, getCatalogue } from "@/lib/api/simulator";
-import {
-  draftProblems,
-  draftToPlan,
-  emptyDraft,
-  setTestOn,
-  setValue,
-  type Catalogue,
-  type CatalogueField,
-  type PlanDraft,
-} from "@/lib/simulator-plan";
+import { draftToPlan, emptyDraft, type Catalogue, type PlanDraft } from "@/lib/simulator-plan";
 import { lengthLabel } from "@/lib/simulator-live";
 import { agentLanguageWarning, callerLanguageChoices } from "@/lib/simulator-view";
 
@@ -29,7 +20,7 @@ interface Loaded {
   catalogue: Catalogue;
 }
 
-/** Start a call: pick the agent, tick what to test, press Start. Nothing ticked is a smooth call. */
+/** Start a call: pick the agent, the caller's language and the length, press Start. Everything else happens during the call. */
 export function NewCall() {
   const router = useRouter();
   const [data, setData] = useState<Loaded | null>(null);
@@ -37,7 +28,6 @@ export function NewCall() {
   const [agentChoice, setAgentChoice] = useState<string | null>(null);
   const [languageChoice, setLanguageChoice] = useState<string | null>(null);
   const [lengthChoice, setLengthChoice] = useState<number | null>(null);
-  const [ticks, setTicks] = useState<PlanDraft["tests"] | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -67,14 +57,10 @@ export function NewCall() {
   const languageWarning = language ? agentLanguageWarning(agent?.config.language, language) : null;
 
   const base = catalogue && language ? emptyDraft(catalogue, language) : null;
-  const draft: PlanDraft | null = base
-    ? { ...base, lengthS: lengthChoice ?? base.lengthS, tests: ticks ?? base.tests }
-    : null;
-  const problems = draft && catalogue ? draftProblems(draft, catalogue) : {};
-  const ticked = draft ? Object.values(draft.tests).filter((t) => t.on).length : 0;
+  const draft: PlanDraft | null = base ? { ...base, lengthS: lengthChoice ?? base.lengthS } : null;
 
   async function start() {
-    if (!draft || !catalogue || !agentId || Object.keys(problems).length > 0) return;
+    if (!draft || !catalogue || !agentId) return;
     setSubmitting(true);
     setError("");
     try {
@@ -100,8 +86,8 @@ export function NewCall() {
         <div className="flex flex-col gap-2">
           <h1 className="text-3xl font-semibold tracking-tight">New call</h1>
           <p className="max-w-[70ch] text-sm font-light leading-relaxed text-v-muted-2">
-            A simulated caller phones your agent. By default it just listens, so the call is smooth. Tick what
-            you want tested, and step in yourself at any time while the call runs.
+            A simulated caller phones your agent and listens to the whole call. While it runs you can barge in
+            yourself at any time, or switch on an automatic barge-in.
           </p>
         </div>
       </div>
@@ -174,50 +160,6 @@ export function NewCall() {
             ) : null}
           </Card>
 
-          <fieldset className="flex flex-col gap-3">
-            <legend className="mb-1 text-sm font-semibold">What to test</legend>
-            {catalogue.tests.map((test) => {
-              const state = draft.tests[test.id];
-              return (
-                <Card key={test.id} className={`flex flex-col gap-3 p-4 ${state.on ? "border-v-accent bg-v-pale" : ""}`}>
-                  <label className="flex cursor-pointer items-start gap-3">
-                    <input
-                      type="checkbox"
-                      className="mt-1 accent-[var(--v-accent)]"
-                      checked={state.on}
-                      onChange={(e) => setTicks(setTestOn(draft, test.id, e.target.checked).tests)}
-                    />
-                    <span className="flex flex-col gap-0.5">
-                      <span className="text-sm font-semibold">{test.label}</span>
-                      <span className="text-xs font-light leading-relaxed text-v-muted-2">{test.description}</span>
-                    </span>
-                  </label>
-                  {state.on && test.settings.length > 0 ? (
-                    <details className="ml-7">
-                      <summary className="cursor-pointer text-xs text-v-muted hover:text-v-accent">Settings</summary>
-                      <div className="mt-3 flex flex-col gap-3">
-                        {test.settings.map((field) => (
-                          <SettingInput
-                            key={field.key}
-                            field={field}
-                            value={state.values[field.key] ?? ""}
-                            problem={problems[`${test.id}.${field.key}`]}
-                            onChange={(value) => setTicks(setValue(draft, test.id, field.key, value).tests)}
-                          />
-                        ))}
-                      </div>
-                    </details>
-                  ) : null}
-                </Card>
-              );
-            })}
-            <p className="text-xs font-light text-v-muted">
-              {ticked === 0
-                ? "Nothing ticked: a smooth call. The caller listens and never interrupts."
-                : `${ticked} ${ticked === 1 ? "test" : "tests"} ticked. They run by themselves; stepping in yourself pauses the ones that have not run yet.`}
-            </p>
-          </fieldset>
-
           <p className="rounded-v-md bg-v-pale px-3.5 py-2.5 text-xs font-light leading-relaxed text-v-muted-2">
             The caller&apos;s voice uses your organisation&apos;s Sarvam key (Integrations), and the agent runs with its
             own providers, so a call uses a little of both quotas.
@@ -230,7 +172,7 @@ export function NewCall() {
           ) : null}
 
           <div className="flex gap-2">
-            <Button onClick={start} disabled={submitting || !agentId || !language || Object.keys(problems).length > 0}>
+            <Button onClick={start} disabled={submitting || !agentId || !language}>
               {submitting ? <Spinner /> : <FlaskConical className="size-4" strokeWidth={1.9} />}
               Start call
             </Button>
@@ -249,39 +191,6 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
     <label className="flex flex-col gap-1.5">
       <span className="text-[13px] font-medium text-v-body">{label}</span>
       {children}
-    </label>
-  );
-}
-
-/** One setting of a test, drawn from the catalogue, so a new test needs no page code. */
-function SettingInput({
-  field,
-  value,
-  problem,
-  onChange,
-}: {
-  field: CatalogueField;
-  value: string;
-  problem?: string;
-  onChange: (value: string) => void;
-}) {
-  const seconds = field.type === "milliseconds";
-  return (
-    <label className="flex flex-col gap-1.5">
-      <span className="text-xs font-medium text-v-body">
-        {field.label}
-        {seconds ? " (seconds)" : ""}
-      </span>
-      <input
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        inputMode={seconds ? "decimal" : undefined}
-        maxLength={field.max_length}
-        aria-invalid={problem ? true : undefined}
-        className="rounded-v-md border border-v-line bg-white px-3 py-2 text-sm"
-      />
-      {field.help ? <span className="text-xs font-light text-v-muted">{field.help}</span> : null}
-      {problem ? <span className="text-xs text-v-danger">{problem}</span> : null}
     </label>
   );
 }

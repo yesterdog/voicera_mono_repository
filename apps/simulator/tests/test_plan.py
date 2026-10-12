@@ -108,6 +108,7 @@ def test_the_catalogue_describes_every_test_and_its_settings():
     catalogue = P.catalogue()
     ids = [t["id"] for t in catalogue["tests"]]
     assert ids == ["barge_in", "backchannel"]
+    assert [t["live"] for t in catalogue["tests"]] == [True, False]     # only barge-in is offered during a call
     barge = catalogue["tests"][0]
     assert barge["label"] and barge["description"]
     fields = {f["key"]: f for f in barge["settings"]}

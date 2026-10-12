@@ -41,6 +41,13 @@ export function TestResults({ results, legacyVerdict, replyStarted }: Props) {
             },
           ]
         : [];
+  const seen: Record<string, number> = {};
+  const counts: Record<string, number> = {};
+  for (const r of rows) counts[r.test] = (counts[r.test] ?? 0) + 1;
+  const nameOf = (test: string) => {
+    seen[test] = (seen[test] ?? 0) + 1;
+    return counts[test] > 1 ? `${testLabel(test)} ${seen[test]}` : testLabel(test);
+  };
   return (
     <Card className="flex flex-col gap-4 p-5">
       <span className="text-sm font-semibold">Tests</span>
@@ -48,7 +55,7 @@ export function TestResults({ results, legacyVerdict, replyStarted }: Props) {
         {rows.map((r, i) => (
           <li key={`${r.test}-${i}`} className="flex flex-col gap-2.5">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-medium">{testLabel(r.test)}</span>
+              <span className="text-sm font-medium">{nameOf(r.test)}</span>
               <VerdictBadge status="completed" verdict={r.status} />
               {r.source === "human" ? <span className="text-[11px] text-v-faint">made by you</span> : null}
             </div>
