@@ -13,7 +13,9 @@ def test_an_empty_plan_is_a_smooth_call_with_defaults():
     plan = P.parse_plan({"call": {"language": "hi"}})
     assert plan.language == "hi" and plan.length_s == 300
     assert plan.enabled_tests() == []
-    assert plan.to_dict() == {"version": 1, "call": {"language": "hi", "length_s": 300}, "behaviours": {}}
+    assert plan.respond is True        # the caller replies to the agent unless told not to
+    assert plan.to_dict() == {"version": 1, "call": {"language": "hi", "length_s": 300, "respond": True},
+                              "behaviours": {}}
 
 
 def test_a_bare_tick_uses_the_defaults():
@@ -50,6 +52,7 @@ def test_plan_round_trips_through_its_dict_form():
     ({"call": {"language": "hi", "length_s": MAX_CALL_S + 1}}, "length"),
     ({"call": {"language": "hi", "length_s": "300"}}, "length"),
     ({"call": {"language": "hi", "length_s": True}}, "length"),
+    ({"call": {"language": "hi", "respond": "yes"}}, "respond"),
     ({"call": {"language": "hi"}, "behaviours": {"barge_in": {"on": True, "after_ms": 100}}}, "after_ms"),
     ({"call": {"language": "hi"}, "behaviours": {"barge_in": {"on": True, "after_ms": 600000}}}, "after_ms"),
     ({"call": {"language": "hi"}, "behaviours": {"barge_in": {"on": True, "after_ms": 2.5}}}, "after_ms"),
@@ -127,3 +130,20 @@ def test_catalogue_defaults_are_what_the_parser_uses():
         plan = P.parse_plan({"call": {"language": "hi"}, "behaviours": {test["id"]: {"on": True}}})
         stored = plan.to_dict()["behaviours"][test["id"]]
         assert {k: stored[k] for k in defaults} == defaults
+
+
+def test_the_caller_replies_to_the_agent_unless_the_plan_says_otherwise():
+    assert P.parse_plan({"call": {"language": "hi"}}).respond is True
+    assert P.parse_plan({"call": {"language": "hi", "respond": False}}).respond is False
+    assert P.parse_plan({"call": {"language": "hi", "respond": False}}).to_dict()["call"]["respond"] is False
+
+
+def test_the_old_scripted_scenarios_keep_a_silent_caller_but_a_plain_call_replies():
+    assert P.plan_for_preset("barge_in", "hi").respond is False
+    assert P.plan_for_preset("backchannel", "hi").respond is False
+    assert P.plan_for_preset("steered", "hi").respond is True
+    assert P.plan_for_preset("call", "hi").respond is True
+
+
+def test_the_catalogue_says_the_caller_replies_by_default():
+    assert P.catalogue()["call"]["respond"] == {"default": True}

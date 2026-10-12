@@ -13,7 +13,7 @@ Status: the testbot, the runtime support, the API, the background job and the **
 
 Open **Simulator** in the sidebar and press **New call**. This opens a page (there is no pop-up): pick the agent, the caller's language, and the call length, then **Start call**. The language dropdown lists the agent's own languages first, then every other language the caller can speak, so an agent can also be tried with a caller it was not built for; choosing one the agent is not configured for shows a caution.
 
-**The caller listens to the whole call.** Nothing happens by itself. Everything else is switched on during the call, from the live panel on the run page:
+**The caller replies to the agent.** After each agent turn that ends on its own the caller says a short reply (alternating "please tell me in detail" and "okay, please go on", in the call's language), a second after the agent has finished and its speech has been heard, never over the agent and never after an interruption (the agent answers that itself). Without replies a silent caller makes the agent's idle handling hang up after about half a minute, so a call would end long before its length. The **Reply to the agent** tick box on the live panel turns this off for a call that only listens. A reply must be a sentence: a one-word "हाँ" was ignored by the agent and did not count as a turn. Everything else is switched on during the call, from the live panel on the run page:
 
 - **Automatic barge-in** (a tick box with its settings: how long the agent must have spoken, and optionally the caller's own words). While it is ticked, the caller interrupts **every** agent turn that lasts long enough, and each interruption gets its own result. If the agent stops short of the set time, the caller asks it to say more so there is a turn to interrupt. Untick it to stop; change a setting and press *Update settings* to apply it.
 - **Barge in** (a button) at any moment, with your own words or, with an empty box, a short question. Every barge-in you make is measured and gets its own result.
@@ -61,7 +61,7 @@ A call is described by a **plan**, a small document. The New call page sends onl
 ```json
 {
   "version": 1,
-  "call": { "language": "hi", "length_s": 300 },
+  "call": { "language": "hi", "length_s": 300, "respond": true },
   "behaviours": {
     "barge_in":    { "on": true, "after_ms": 2500, "text": null },
     "backchannel": { "on": true }
@@ -69,7 +69,7 @@ A call is described by a **plan**, a small document. The New call page sends onl
 }
 ```
 
-An empty `behaviours` is a smooth call. Unknown keys and out-of-range values are refused with every problem listed, so a setting never silently does nothing. The run stores the resolved plan it ran with. The old scenarios (`preset` + `language`) are still accepted by the API and are converted to plans.
+An empty `behaviours` is a plain call (the caller still replies to the agent unless `call.respond` is `false`; the old scripted scenarios keep a silent caller, so their measurements are unchanged). Unknown keys and out-of-range values are refused with every problem listed, so a setting never silently does nothing. The run stores the resolved plan it ran with. The old scenarios (`preset` + `language`) are still accepted by the API and are converted to plans.
 
 A plan's own tests run in order (backchannel, then barge-in), once each, and end the call when they are done; if the agent's greeting is too short, the caller first asks it to say more. A line is prepared while the caller waits and is fired only while the agent can be heard, so the result measures the agent and not the caller's timing. Each test ends in a result (`pass`, `fail`, `warn`, `invalid`, `unverified` or `skipped`); the call's verdict is the worst.
 

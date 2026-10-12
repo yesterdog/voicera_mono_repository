@@ -27,8 +27,9 @@ class LengthSynth:
         return audio.tone(min(1200, 100 + 40 * len(text)), sample_rate, amp=9000)
 
 
-def plan(language="hi", **behaviours):
-    return P.parse_plan({"call": {"language": language}, "behaviours": behaviours})
+def plan(language="hi", respond=False, **behaviours):
+    """A plan whose caller stays silent unless a test says otherwise (``respond=True`` makes it reply)."""
+    return P.parse_plan({"call": {"language": language, "respond": respond}, "behaviours": behaviours})
 
 
 def request(bot, out, the_plan, **kw):
@@ -305,7 +306,7 @@ def test_a_barge_in_ticked_during_the_call_fires_when_the_agent_next_speaks_long
     assert len(results) == 1 and results[0]["status"] == "pass" and results[0]["source"] == "auto"
     assert doc["ended_reason"] == "finished"
     assert synth.calls[0][0] == "रुकिए, मुझे कुछ पूछना है।"
-    armed = ch.of("armed")
+    armed = [e for e in ch.of("armed") if e["behaviour"] == "barge_in"]
     assert [(e["on"], e.get("after_ms")) for e in armed] == [(True, 800), (False, None)]
 
 
@@ -363,7 +364,7 @@ def test_a_bad_barge_in_setting_is_refused_and_arms_nothing(tmp_path, command):
         await asyncio.sleep(1.5)
         ch.send({"type": "finish"})
     result, bot, ch, synth = call(dict(speak_ms=9000), tmp_path, plan(), plan_fn)
-    assert len(ch.of("rejected")) == 1 and ch.of("armed") == []
+    assert len(ch.of("rejected")) == 1 and [e for e in ch.of("armed") if e["behaviour"] == "barge_in"] == []
     assert result.doc["results"] == [] and synth.calls == []
 
 
@@ -389,3 +390,76 @@ def test_each_result_is_published_as_it_is_known(tmp_path):
     published = ch.of("result")
     assert [p["result"]["test"] for p in published] == ["barge_in"]
     assert published[0]["result"]["status"] == "pass"
+
+
+# ---- the caller replies to the agent by default -----------------------------------------------
+
+def test_the_caller_replies_after_each_agent_turn_and_never_over_it(tmp_path):
+    from apps.simulator.presets import continue_line, priming_line
+    result, bot, ch, synth = call(dict(speak_ms=900, answer_ms=1500, repeat_answers=True), tmp_path,
+                                  plan(respond=True), max_duration_s=15)
+    doc = result.doc
+    replies = [i for i in doc["injections"] if i["kind"] == "reply"]
+    assert len(replies) >= 3 and all(i["source"] == "auto" for i in replies)
+    assert [i["text"] for i in replies[:3]] == [priming_line("hi"), continue_line("hi"), priming_line("hi")]
+    assert doc["ended_reason"] == "max_duration" and doc["results"] == []
+    for reply in replies:                               # each reply starts after the agent has finished, not during it
+        assert not any(s_ <= reply["t_ms"] < e_ for s_, e_ in _agent_turns(doc))
+
+
+def _agent_turns(doc):
+    starts = [e["t_ms"] for e in doc["events"] if e["name"] == "bot_started_speaking"]
+    stops = [e["t_ms"] for e in doc["events"] if e["name"] == "bot_stopped_speaking"]
+    return list(zip(starts, stops))
+
+
+def test_the_caller_stops_replying_when_there_is_nothing_more_to_answer(tmp_path):
+    result, *_ = call(dict(speak_ms=500), tmp_path, plan(respond=True), max_duration_s=4)
+    assert [i["kind"] for i in result.doc["injections"]] == ["reply"]      # one reply to the greeting, then silence
+
+
+def test_a_caller_told_not_to_reply_only_listens(tmp_path):
+    result, bot, ch, synth = call(dict(speak_ms=500), tmp_path, plan(respond=False), max_duration_s=3)
+    assert result.doc["injections"] == [] and synth.calls == [] and bot.received_ms == 0
+
+
+def test_replying_can_be_switched_off_and_on_during_the_call(tmp_path):
+    async def plan_fn(ch, bot):
+        await asyncio.sleep(0.3)
+        ch.send({"type": "respond", "on": False})
+        await asyncio.sleep(2.5)                       # the greeting ended; nothing may be said
+        ch.send({"type": "respond", "on": True})
+        await asyncio.sleep(2.5)
+        ch.send({"type": "finish"})
+    result, bot, ch, synth = call(dict(speak_ms=500, answer_ms=1000, repeat_answers=True), tmp_path,
+                                  plan(respond=True), plan_fn)
+    replies = [i for i in result.doc["injections"] if i["kind"] == "reply"]
+    assert replies and replies[0]["t_ms"] > 2500       # none while it was off
+    states = [(e["behaviour"], e["on"]) for e in ch.of("armed") if e["behaviour"] == "respond"]
+    assert states == [("respond", True), ("respond", False), ("respond", True)]
+
+
+def test_the_caller_waits_until_the_agents_speech_has_been_heard(tmp_path):
+    """The agent can deliver a long answer in an instant; the caller replies once it has finished playing."""
+    async def plan_fn(ch, bot):
+        await asyncio.sleep(1.0)
+        ch.send({"type": "say", "text": "बताइए"})       # make the agent give its 4 s answer, delivered at once
+        await asyncio.sleep(9.0)
+        ch.send({"type": "finish"})
+    result, bot, ch, synth = call(dict(speak_ms=300, answer_ms=4000, burst_reply=True), tmp_path,
+                                  plan(respond=True), plan_fn)
+    doc = result.doc
+    answer_start = max(e["t_ms"] for e in doc["events"] if e["name"] == "bot_started_speaking")
+    later = [i for i in doc["injections"] if i["kind"] == "reply" and i["t_ms"] > 1500]
+    assert later and later[0]["t_ms"] >= answer_start + 3800
+
+
+def test_with_replies_on_the_barge_in_does_not_also_ask_the_agent_for_more(tmp_path):
+    async def plan_fn(ch, bot):
+        await asyncio.sleep(0.3)
+        ch.send(arm(after_ms=1500))
+        await asyncio.sleep(6.0)
+        ch.send({"type": "barge_in", "on": False}, {"type": "finish"})
+    result, *_ = call(dict(speak_ms=700, answer_ms=5000, repeat_answers=True), tmp_path, plan(respond=True), plan_fn)
+    kinds = [i["kind"] for i in result.doc["injections"]]
+    assert "priming" not in kinds and "reply" in kinds and "barge_in" in kinds

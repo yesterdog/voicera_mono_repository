@@ -46,6 +46,8 @@ def validate_command(command: Any) -> Optional[str]:
                                  or len(text.strip()) > MAX_SAY_CHARS):
             return f"The interruption must be 1 to {MAX_SAY_CHARS} characters, or left out."
         return None
+    if kind == "respond":        # whether the caller replies after each agent turn
+        return None if isinstance(command.get("on"), bool) else "Say whether the caller should reply."
     if kind == "barge_in":       # switch the automatic barge-in on or off while the call runs
         on = command.get("on")
         if not isinstance(on, bool):
@@ -74,4 +76,4 @@ def validate_command(command: Any) -> Optional[str]:
         if len(text.strip()) > MAX_SAY_CHARS:
             return f"The line is too long: at most {MAX_SAY_CHARS} characters."
         return None
-    return f"Unknown command {kind!r}; expected say, interrupt, barge_in, extend or finish."
+    return f"Unknown command {kind!r}; expected say, interrupt, barge_in, respond, extend or finish."

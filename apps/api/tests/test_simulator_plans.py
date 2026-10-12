@@ -34,7 +34,7 @@ def test_the_run_keeps_the_resolved_plan_it_will_run_with():
         run_id = start(env, BARGE).json()["run_id"]
         doc = stored(env, run_id)
         assert doc["plan"] == {
-            "version": 1, "call": {"language": "hi", "length_s": 300},
+            "version": 1, "call": {"language": "hi", "length_s": 300, "respond": True},
             "behaviours": {"barge_in": {"on": True, "after_ms": 2500, "text": None}}}
         assert doc["tests"] == ["barge_in"]
         detail = env.client.get(f"/api/v1/simulator/runs/{run_id}").json()
@@ -152,3 +152,20 @@ def test_the_catalogue_says_which_behaviours_can_be_switched_on_during_a_call():
     with steer_env() as env:
         tests = env.client.get("/api/v1/simulator/catalogue").json()["tests"]
         assert {t["id"]: t["live"] for t in tests} == {"barge_in": True, "backchannel": False}
+
+
+def test_a_plain_call_replies_to_the_agent_by_default_and_a_plan_can_turn_that_off():
+    with steer_env() as env:
+        plain = start(env, {"call": {"language": "hi"}}).json()["run_id"]
+        silent = start(env, {"call": {"language": "hi", "respond": False}}).json()["run_id"]
+        assert stored(env, plain)["plan"]["call"]["respond"] is True
+        assert stored(env, silent)["plan"]["call"]["respond"] is False
+        assert start(env, {"call": {"language": "hi", "respond": "no"}}).status_code == 422
+
+
+def test_the_replies_can_be_switched_off_during_a_call():
+    with steer_env() as env:
+        run_id = start(env, {"call": {"language": "hi"}}).json()["run_id"]
+        env.db["SimulatorRuns"].update_one({"run_id": run_id}, {"$set": {"status": "running"}})
+        assert env.send(run_id, {"type": "respond", "on": False}).status_code == 202
+        assert env.send(run_id, {"type": "respond"}).status_code == 422

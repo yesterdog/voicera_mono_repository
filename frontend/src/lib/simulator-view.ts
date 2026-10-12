@@ -215,6 +215,8 @@ export function callerLineLabel(line: { kind?: string; source?: string }): strin
       return "Caller · acknowledgement test";
     case "priming":
       return "Caller · asked the agent for more";
+    case "reply":
+      return "Caller · replied";
     case "interrupt":
       return "Caller · you, barging in";
     case "say":

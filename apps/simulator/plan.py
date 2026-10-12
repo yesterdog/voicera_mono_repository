@@ -42,6 +42,7 @@ class Backchannel:
 class Plan:
     language: str
     length_s: int = DEFAULT_LENGTH_S
+    respond: bool = True          # the caller replies after each agent turn; off, it only listens
     barge_in: Optional[BargeIn] = None
     backchannel: Optional[Backchannel] = None
 
@@ -56,7 +57,8 @@ class Plan:
         if self.barge_in is not None:
             behaviours["barge_in"] = {"on": True, "after_ms": self.barge_in.after_ms,
                                       "text": self.barge_in.text}
-        return {"version": VERSION, "call": {"language": self.language, "length_s": self.length_s},
+        return {"version": VERSION,
+                "call": {"language": self.language, "length_s": self.length_s, "respond": self.respond},
                 "behaviours": behaviours}
 
 
@@ -73,7 +75,7 @@ def _parse_call(raw: Any, problems: List[str]) -> Optional[Dict[str, Any]]:
     if not isinstance(raw, dict):
         problems.append("call: required, with at least a language")
         return None
-    problems += _unknown("call", raw, ("language", "length_s"))
+    problems += _unknown("call", raw, ("language", "length_s", "respond"))
     language = raw.get("language")
     if language is None:
         problems.append("call.language: required")
@@ -83,7 +85,10 @@ def _parse_call(raw: Any, problems: List[str]) -> Optional[Dict[str, Any]]:
     length = raw.get("length_s", DEFAULT_LENGTH_S)
     if not _is_int(length) or not MIN_CALL_S <= length <= MAX_CALL_S:
         problems.append(f"call.length_s: must be a whole number of seconds from {MIN_CALL_S} to {MAX_CALL_S}")
-    return {"language": language, "length_s": length}
+    respond = raw.get("respond", True)
+    if not isinstance(respond, bool):
+        problems.append("call.respond: must be true or false")
+    return {"language": language, "length_s": length, "respond": respond}
 
 
 def _parse_barge_in(block: Dict[str, Any], problems: List[str]) -> BargeIn:
@@ -135,8 +140,8 @@ def parse_plan(data: Any) -> Plan:
             backchannel = Backchannel() if on else None
     if problems or call is None:
         raise PlanError(problems)
-    return Plan(language=call["language"], length_s=call["length_s"], barge_in=barge_in,
-                backchannel=backchannel)
+    return Plan(language=call["language"], length_s=call["length_s"], respond=call["respond"],
+                barge_in=barge_in, backchannel=backchannel)
 
 
 def plan_for_preset(preset_id: str, language: str, max_duration_s: Optional[int] = None) -> Plan:
@@ -145,11 +150,12 @@ def plan_for_preset(preset_id: str, language: str, max_duration_s: Optional[int]
     preset = presets.get_preset(preset_id)
     languages.get(language)
     length = max_duration_s or DEFAULT_LENGTH_S
+    # The scripted scenarios keep a silent caller, so their measurements stay exactly what they were.
     if preset.kind == "barge_in":
-        return Plan(language=language, length_s=length, barge_in=BargeIn())
+        return Plan(language=language, length_s=length, respond=False, barge_in=BargeIn())
     if preset.kind == "backchannel":
-        return Plan(language=language, length_s=length, backchannel=Backchannel())
-    return Plan(language=language, length_s=length)      # "steered": a smooth call a person can step into
+        return Plan(language=language, length_s=length, respond=False, backchannel=Backchannel())
+    return Plan(language=language, length_s=length)      # a plain call a person can step into
 
 
 def catalogue() -> Dict[str, Any]:
@@ -160,6 +166,7 @@ def catalogue() -> Dict[str, Any]:
             "languages": languages.codes(),
             "length_s": {"default": DEFAULT_LENGTH_S, "min": MIN_CALL_S, "max": MAX_CALL_S,
                          "options": list(LENGTH_OPTIONS_S)},
+            "respond": {"default": True},
         },
         "tests": [
             {

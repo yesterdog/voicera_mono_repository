@@ -12,7 +12,7 @@ export const EXTENSIONS = [
 const RUNNING_LOW_S = 30;
 
 /** Everything the caller can say: its own tests, or what a person typed. */
-export type CallerKind = "say" | "interrupt" | "barge_in" | "backchannel" | "priming";
+export type CallerKind = "say" | "interrupt" | "barge_in" | "backchannel" | "priming" | "reply";
 
 /** One test's outcome, as published the moment it is known. */
 export interface LiveResult {
@@ -80,13 +80,13 @@ export interface LiveState {
   notice: string | null;
   time: CallTime | null;
   /** Behaviours the person has switched on during the call. */
-  armed: { barge_in: ArmedBargeIn | null };
+  armed: { barge_in: ArmedBargeIn | null; respond: boolean };
   results: LiveResult[];
 }
 
 export const emptyLive: LiveState = {
   lines: [], agentSpeaking: false, started: false, ended: null, notice: null, time: null,
-  armed: { barge_in: null }, results: [],
+  armed: { barge_in: null, respond: true }, results: [],
 };
 
 function byTime(lines: LiveLine[]): LiveLine[] {
@@ -135,7 +135,9 @@ export function applyLive(state: LiveState, events: LiveWire[], nowMs = 0): Live
         notice = e.reason;
         break;
       case "armed":
-        if (e.behaviour === "barge_in") {
+        if (e.behaviour === "respond") {
+          armed = { ...armed, respond: e.on };
+        } else if (e.behaviour === "barge_in") {
           armed = {
             ...armed,
             barge_in: e.on ? { after_ms: e.after_ms ?? 0, text: e.text ?? null } : null,

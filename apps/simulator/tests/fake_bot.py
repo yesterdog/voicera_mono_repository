@@ -18,7 +18,7 @@ class FakeBot:
                  send_clear=True, send_events=True, reply_ms=300,
                  wire="mulaw", sample_rate=None, handshake=True, announce=None,
                  pause_ms=0, phrase_ms=0, close_after_handshake=None, extra_events=(),
-                 transcript_after_audio=False, answer_ms=0, burst_reply=False):
+                 transcript_after_audio=False, answer_ms=0, burst_reply=False, repeat_answers=False):
         self.speak_ms, self.interruptible = speak_ms, interruptible
         self.min_interrupt_ms, self.send_clear = min_interrupt_ms, send_clear
         self.send_events, self.reply_ms = send_events, reply_ms
@@ -29,6 +29,7 @@ class FakeBot:
         self.pause_ms, self.phrase_ms = pause_ms, phrase_ms  # natural phrase pauses inside one utterance
         self.close_after_handshake = close_after_handshake  # (code, reason)
         self.transcript_after_audio = transcript_after_audio  # real turns report text when they end
+        self.repeat_answers = repeat_answers   # answer every caller turn, not only the first
         self.burst_reply = burst_reply  # the reply is delivered faster than real time, as real TTS is
         self.answer_ms = answer_ms    # if >0: a caller who speaks after the greeting ended gets a long answer
         self.extra_events = list(extra_events)  # raw bot_event payloads sent after the handshake
@@ -157,6 +158,8 @@ class FakeBot:
         await self._send_frames(ws, self.answer_ms, burst=self.burst_reply)
         if not self._stop:
             await self._ev(ws, "bot_stopped_speaking")
+        if self.repeat_answers:
+            self._answered, self._answer_speaking = False, False   # ready to answer the next caller turn
 
     async def _reply(self, ws):
         await asyncio.sleep(0.8)  # STT+LLM+TTS latency; realistic replies start later than

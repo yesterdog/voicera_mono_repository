@@ -28,7 +28,7 @@ describe("applyLive", () => {
   it("starts empty", () => {
     expect(emptyLive).toEqual({
       lines: [], agentSpeaking: false, started: false, ended: null, notice: null, time: null,
-      armed: { barge_in: null }, results: [],
+      armed: { barge_in: null, respond: true }, results: [],
     });
   });
 
@@ -212,5 +212,22 @@ describe("behaviours switched on during the call", () => {
   it("shows a notice from the caller, such as waiting for the agent to speak", () => {
     const s = applyLive(emptyLive, [{ type: "notice", text: "The agent did not start speaking" }]);
     expect(s.notice).toBe("The agent did not start speaking");
+  });
+});
+
+
+describe("the caller replying to the agent", () => {
+  it("replies by default, and follows the switch the person flips", () => {
+    expect(emptyLive.armed.respond).toBe(true);
+    let s = applyLive(emptyLive, [{ type: "armed", behaviour: "respond", on: false }]);
+    expect(s.armed.respond).toBe(false);
+    s = applyLive(s, [{ type: "armed", behaviour: "respond", on: true }]);
+    expect(s.armed.respond).toBe(true);
+  });
+
+  it("leaves the barge-in alone when only the replies change", () => {
+    let s = applyLive(emptyLive, [{ type: "armed", behaviour: "barge_in", on: true, after_ms: 2500, text: null }]);
+    s = applyLive(s, [{ type: "armed", behaviour: "respond", on: false }]);
+    expect(s.armed.barge_in).toEqual({ after_ms: 2500, text: null });
   });
 });

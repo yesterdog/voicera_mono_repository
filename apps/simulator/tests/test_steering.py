@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from apps.simulator import audio
+from apps.simulator import plan as P
 from apps.simulator.presets import get_preset
 from apps.simulator.runner import RunRequest, execute_run
 from apps.simulator.tests.fake_bot import FakeBot
@@ -47,7 +48,10 @@ class Synth:
 
 
 def request(bot, out, **kw):
-    base = dict(url=bot.url, preset_id="steered", language="hi", out_dir=Path(out), call_sid="run-1",
+    """A plain call whose caller stays silent unless told otherwise (these tests are about steering)."""
+    language = kw.pop("language", "hi")
+    base = dict(url=bot.url, out_dir=Path(out), call_sid="run-1",
+                plan=P.parse_plan({"call": {"language": language, "respond": False}}),
                 reaction_timeout_s=3, reply_wait_s=2.5, stop_window_ms=3000,
                 idle_timeout_s=30, max_duration_s=60, command_poll_s=0.05)
     base.update(kw)

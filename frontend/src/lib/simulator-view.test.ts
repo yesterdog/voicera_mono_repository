@@ -308,6 +308,7 @@ describe("tests and results", () => {
     expect(callerLineLabel({ kind: "barge_in", source: "auto" })).toBe("Caller · barge-in test");
     expect(callerLineLabel({ kind: "backchannel", source: "auto" })).toBe("Caller · acknowledgement test");
     expect(callerLineLabel({ kind: "priming", source: "auto" })).toBe("Caller · asked the agent for more");
+    expect(callerLineLabel({ kind: "reply", source: "auto" })).toBe("Caller · replied");
     expect(callerLineLabel({ kind: "say", source: "human" })).toBe("Caller · you");
     expect(callerLineLabel({ kind: "interrupt", source: "human" })).toBe("Caller · you, barging in");
     expect(callerLineLabel({})).toBe("Caller");

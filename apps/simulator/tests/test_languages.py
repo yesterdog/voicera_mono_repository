@@ -98,3 +98,10 @@ def test_segmenting_never_loses_or_reorders_text():
 def test_an_unknown_base_language_is_rejected():
     with pytest.raises(L.UnknownLanguage):
         L.segment_by_language("hello", "xx")
+
+
+@pytest.mark.parametrize("code", EXPECTED)
+def test_every_language_has_a_continue_line_that_is_a_sentence_in_its_own_script(code):
+    line = presets.continue_line(code)
+    assert len(line.split()) >= 3, "a reply of one word is not treated as a turn by the agent"
+    assert {L.script_of(ch) for ch in line if L.script_of(ch)} == {L.get(code).script}

@@ -108,6 +108,27 @@ _PRIMING_LINES: Dict[str, str] = {   # "Yes, please tell me in detail."
 }
 
 
+_CONTINUE_LINES: Dict[str, str] = {   # "Okay, please go on." — a full sentence, so the agent treats it as a turn
+    "hi": "ठीक है, आगे बताइए।",
+    "mr": "ठीक आहे, पुढे सांगा.",
+    "en": "Okay, please go on.",
+    "bn": "ঠিক আছে, বলতে থাকুন।",
+    "ta": "சரி, தயவுசெய்து தொடருங்கள்.",
+    "te": "సరే, దయచేసి చెప్పండి.",
+    "gu": "ઠીક છે, આગળ કહો.",
+    "kn": "ಸರಿ, ದಯವಿಟ್ಟು ಮುಂದುವರಿಸಿ.",
+    "ml": "ശരി, ദയവായി തുടരൂ.",
+    "pa": "ਠੀਕ ਹੈ, ਅੱਗੇ ਦੱਸੋ।",
+}
+
+
+def continue_line(language: str) -> str:
+    line = _CONTINUE_LINES.get(language)
+    if not line:
+        raise UnknownLanguage(f"no continue line for language {language!r}")
+    return line
+
+
 def priming_line(language: str) -> str:
     line = _PRIMING_LINES.get(language)
     if not line:

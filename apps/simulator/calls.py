@@ -71,6 +71,8 @@ class Call:
         self.human_seen = False       # any command arrived: someone is there
         self.barge_armed: Optional[Dict[str, Any]] = None    # the automatic barge-in, while it is ticked
         self.live_task: Optional["asyncio.Task"] = None
+        self.responding = plan.respond                       # the caller replies after each agent turn
+        self.responder_task: Optional["asyncio.Task"] = None
         self.pending: List["asyncio.Task"] = []              # measurements of a person's own barge-ins
         self.stopping = False
         self.failed = False
@@ -224,11 +226,12 @@ class Call:
             return await self._cannot(describe_connection_error(exc), soft)
 
         spoke_ms = agent_utterance_ms(s)
-        try:
-            await self.speak(presets.priming_line(self.language), "priming", "auto")
-        except SpeechFailed as exc:
-            return await self._cannot(str(exc), soft)
-        self.doc["caller"]["primed"] = True
+        if not self.responding:      # a replying caller will bring the next agent turn itself
+            try:
+                await self.speak(presets.priming_line(self.language), "priming", "auto")
+            except SpeechFailed as exc:
+                return await self._cannot(str(exc), soft)
+            self.doc["caller"]["primed"] = True
         try:
             return "ready" if await self.wait(reached, req.prime_timeout_s, abort) else "paused"
         except TimeoutError:
@@ -306,6 +309,59 @@ class Call:
     async def _observe_manual(self, fired: Fired) -> None:
         await self.add_result(await self.observe_barge_in(fired, "manual_barge_in", "human", settle=False))
 
+    # ---- replying to the agent, so the call goes on ---------------------------------------
+
+    def _agent_turn_ended_by_itself(self, stopped_at: float) -> bool:
+        """Whether the agent finished its turn on its own, as opposed to being cut off or answering the
+        caller (the agent replies to the caller itself; the caller must not talk over that)."""
+        s = self.s
+        starts = [e.t_ms for e in s.events.find("bot_started_speaking", source="bot") if e.t_ms <= stopped_at]
+        began = starts[-1] if starts else 0.0
+        if any(began <= inj["t_ms"] <= stopped_at for inj in self.doc["injections"]):
+            return False
+        return not any(began <= e.t_ms <= stopped_at + 300 for e in s.events.find("clear_received", source="bot"))
+
+    def _heard_all(self) -> bool:
+        end = self.s.playout.last_audible_end_ms()
+        return self.s.bot_speech_ms() == 0 and (end is None or self.s.now_ms() >= end)
+
+    async def run_responder(self) -> None:
+        """Reply once after each agent turn that ends on its own, like a person on the phone. Without it a
+        silent caller makes the agent's idle handling hang up after about half a minute."""
+        s, req = self.s, self.req
+        stops = lambda: s.events.find("bot_stopped_speaking", source="bot")  # noqa: E731
+        handled, n = 0, 0
+        while self.responding and not self.stopping:
+            try:
+                ok = await self.wait(lambda: len(stops()) > handled and self._heard_all(),
+                                     timeout=self.limit_s + 60, abort=lambda: not self.responding)
+            except (TimeoutError, ConnectionError):
+                return
+            if not ok:
+                continue
+            ended = stops()[handled:]
+            handled += len(ended)
+            if not self._agent_turn_ended_by_itself(ended[-1].t_ms):
+                continue
+            await asyncio.sleep(req.reply_delay_s)           # a person takes a moment before answering
+            if not self.responding or self.stopping or not self._heard_all():
+                continue                                     # the agent carried on, or the call is ending
+            line = (presets.priming_line if n % 2 == 0 else presets.continue_line)(self.language)
+            try:
+                fired = await self.speak(line, "reply", "auto")
+            except SpeechFailed as exc:
+                await self._publish({"type": "notice", "text": str(exc)})
+                await self._set_responding(False)
+                return
+            self._note_fire(fired)
+            n += 1
+
+    async def _set_responding(self, on: bool) -> None:
+        self.responding = on
+        await self._publish({"type": "armed", "behaviour": "respond", "on": on})
+        if on and (self.responder_task is None or self.responder_task.done()):
+            self.responder_task = asyncio.create_task(self.run_responder())
+
     # ---- a person steps in ---------------------------------------------------------------
 
     async def _handle(self, command: Dict[str, Any]) -> Optional[str]:
@@ -327,6 +383,9 @@ class Call:
             await self._publish({"type": "extended", "seconds": command["seconds"], "limit_s": self.limit_s})
             if self.pump is not None:
                 await self.pump.publish_time()
+            return None
+        if kind == "respond":
+            await self._set_responding(command["on"])
             return None
         if kind == "barge_in":
             if command["on"]:
@@ -389,12 +448,18 @@ class Call:
 async def run_call(req, plan: Plan, synth, s: Session, doc: Dict[str, Any],
                    channel: Optional[CommandChannel], pump: Optional[LivePump]) -> None:
     call = Call(req, plan, synth, s, doc, channel, pump)
+    await call._publish({"type": "armed", "behaviour": "respond", "on": plan.respond})
+    if plan.respond:
+        call.responder_task = asyncio.create_task(call.run_responder())
     auto = asyncio.create_task(call.run_auto()) if plan.enabled_tests() else None
     try:
         reason = await call.command_loop(auto)
     finally:
         call.stopping = True
     call.barge_armed = None
+    call.responding = False
+    if call.responder_task is not None and not call.responder_task.done():
+        call.responder_task.cancel()
     if auto is not None:      # let a test that is already being observed finish; the rest is skipped
         bound = req.reaction_timeout_s + 2 * req.reply_wait_s + req.playout_wait_s + BACKCHANNEL_HOLD_S + 5
         try:

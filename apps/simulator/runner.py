@@ -44,6 +44,7 @@ class RunRequest:
     idle_timeout_s: float = 120.0    # end the call if a person took part and then went quiet this long
     max_duration_s: Optional[float] = None   # hard limit on the call; default the plan's length
     command_poll_s: float = 0.25     # how long to wait for a command before checking the clock
+    reply_delay_s: float = 1.0       # how long the caller waits after the agent finishes before it replies
     time_interval_s: float = 5.0     # how often the time remaining is re-published
     stop_window_ms: float = 6000.0
     bins: int = 600

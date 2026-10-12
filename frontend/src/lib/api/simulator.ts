@@ -228,6 +228,7 @@ export type SimulatorCommand =
   | { type: "say"; text: string }
   | { type: "interrupt"; text?: string }
   | { type: "barge_in"; on: boolean; after_ms?: number; text?: string }
+  | { type: "respond"; on: boolean }
   | { type: "extend"; seconds: number }
   | { type: "finish" };
 

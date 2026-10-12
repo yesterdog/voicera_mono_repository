@@ -50,6 +50,22 @@ export function LiveBehaviours({ language, state, enabled, send }: Props) {
 
   return (
     <div className="flex flex-col gap-4">
+      <label className="flex cursor-pointer items-start gap-3 rounded-v-md border border-v-line p-3.5">
+        <input
+          type="checkbox"
+          className="mt-1 accent-[var(--v-accent)]"
+          checked={state.armed.respond}
+          disabled={!enabled}
+          onChange={(e) => void send({ type: "respond", on: e.target.checked })}
+        />
+        <span className="flex flex-col gap-0.5">
+          <span className="text-sm font-semibold">Reply to the agent</span>
+          <span className="text-xs font-light leading-relaxed text-v-muted-2">
+            After each agent turn the caller says a short reply, never over the agent, so the call goes on. Untick it to
+            listen in silence; an agent usually hangs up on a silent line after about half a minute.
+          </span>
+        </span>
+      </label>
       {behaviours.map((test) => {
         const armed = test.id === "barge_in" ? state.armed.barge_in : null;
         const problems = draftProblems(setTestOn(draft, test.id, true), catalogue);
