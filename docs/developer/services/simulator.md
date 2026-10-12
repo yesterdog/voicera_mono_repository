@@ -44,9 +44,19 @@ All routes are under `/api/v1/simulator`, authenticated with the user's token an
 | GET | `/runs/creators` | Who has created runs, with counts (for the filter). |
 | GET | `/runs/{run_id}` | The full run: verdict, metrics, timeline events, transcripts and waveform. `can_manage` says whether the caller may delete it. |
 | GET | `/runs/{run_id}/audio/{track}` | The recorded audio as WAV; `track` is `mixed`, `bot` or `testbot`. |
+| POST | `/runs/{run_id}/commands` | Steer a running **assisted** call: `{type: "say", text}` (at most 300 characters), `{type: "interrupt"}` or `{type: "finish"}`. The creator or an admin only; 409 if the run is not a running assisted call, 429 if 20 commands are already waiting. |
+| GET | `/runs/{run_id}/live?after=N` | What is happening on a queued or running call: events from position `N`, the position to ask for next, and the run's status. Anyone in the organisation can watch. |
 | DELETE | `/runs/{run_id}` | Delete a run and its stored audio. Admins: any run. Members: their own. |
 
 Runs are stored in the `SimulatorRuns` collection and the audio in MinIO under `simulator/{org_id}/{run_id}/`. Executing a run is an ARQ job (`run_simulation`) on the existing worker.
+
+## Assisted calls (steering)
+
+The **Assisted** scenario hands the caller to a person. The run page of a running call shows the conversation as it happens, a box to say a line as the caller, **Interrupt now**, and **End call and verify**.
+
+- *Say it* speaks the typed line (Sarvam, in the run's language). *Interrupt now* speaks the scenario's interruption line. *End call and verify* stops the call and verifies the **last** interruption with the same checks as an automatic barge-in; a call with no interruption is reported as unverified ("nothing to verify"), and an interruption made while the agent was not speaking is recorded as such and does not pass.
+- Every line the person made the caller say is stored in `injections` and drawn in the conversation and the event log. The call also ends when nobody sends a command for 120 s, after 600 s, or when the agent hangs up (`ended_reason`).
+- Mechanism: the API pushes commands onto a Redis list and the page polls `/live` (about every 0.7 s); the worker reads the commands through `RedisChannel` and publishes live events to a second list. Both lists expire after an hour and are deleted when the run ends. Polling was chosen over a WebSocket to keep authentication on the ordinary Bearer token; a WebSocket can replace it without changing the runner, which only sees the `CommandChannel` interface (`apps/simulator/channel.py`).
 
 ## How it fits together
 
@@ -149,6 +159,7 @@ Run from the repository root. The suite covers the codec (checked against the st
 
 - A judge for the agent's reply. The result says plainly that the reply is "not judged yet"; the page shows what the agent said so you can read it.
 - Scenario files with expected answers and pass/fail thresholds, and a scheduled or CI regression run.
-- Live human steering (take over the caller mid-call).
+- Manual mode (the person drives every caller turn, with no automatic caller), and steering over a WebSocket rather than polling.
+- After *End call and verify*, the agent's final reply is waited for at most 8 s, so a very long reply can be missing its transcript (it was visible live).
 - A broad set of live-agent runs. Barge-in and backchannel have been run against a real Hindi agent; VAD-only interruption (`interruption_min_words=0`), the greeting guard and Marathi have not.
 - The `vi` provider's wire protocol, and the browser protobuf/RTVI protocol (browser agents are driven over a telephony wire format instead).

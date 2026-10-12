@@ -50,6 +50,7 @@ const CHECK_LABELS: Record<string, string> = {
   bot_signal: "Agent signalled the interruption",
   content_addressed: "Agent's reply addressed what the caller said",
   not_interrupted: "Agent kept going through the acknowledgement",
+  interruption_made: "The caller interrupted the agent",
 };
 
 export function checkLabel(name: string): string {
@@ -68,6 +69,7 @@ const EVENT_LABELS: Record<string, string> = {
   interruption: "Agent interrupts itself",
   clear_received: "Line cut (clearAudio)",
   barge_in_fired: "Caller starts talking",
+  human_say: "Caller says a line you typed",
   testbot_audio_start: "Caller audio starts",
   testbot_audio_end: "Caller audio ends",
 };
@@ -121,6 +123,8 @@ export function headline(run: HeadlineInput): string {
       return "The agent stopped, but its reply did not address what the caller said.";
     case "content_unchecked":
       return "The agent stopped, but its reply has not been judged yet.";
+    case "no_interruption":
+      return "You did not interrupt the agent, so there was nothing to verify.";
     case "not_speaking":
       return "The agent was not speaking when the caller started, so nothing was interrupted.";
     default:

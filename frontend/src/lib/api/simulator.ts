@@ -1,4 +1,5 @@
 import { apiFetch, apiFetchBlob } from "@/lib/api/http";
+import type { LiveWire } from "@/lib/simulator-live";
 
 export type RunStatus = "queued" | "running" | "completed" | "failed";
 export type VerdictStatus = "pass" | "fail" | "warn" | "invalid" | "unverified";
@@ -40,6 +41,13 @@ export interface SimulatorCaller {
   end_ms: number | null;
 }
 
+export interface SimulatorInjection {
+  kind: "say" | "interrupt";
+  text: string;
+  t_ms: number;
+  agent_speaking: boolean;
+}
+
 export interface SimulatorWaveform {
   bins: number;
   bin_ms: number;
@@ -69,7 +77,7 @@ export interface SimulatorRunSummary {
   status: RunStatus;
   preset_id: string;
   preset_label: string;
-  kind: "barge_in" | "backchannel";
+  kind: "barge_in" | "backchannel" | "steered";
   language: string;
   verdict_status: VerdictStatus | null;
   failure_reason: string | null;
@@ -91,6 +99,8 @@ export interface SimulatorRunDetail extends SimulatorRunSummary {
   waveform: SimulatorWaveform | null;
   caller: SimulatorCaller | null;
   audio_tracks: AudioTrack[];
+  injections: SimulatorInjection[];
+  ended_reason: "finished" | "idle" | "max_duration" | "hung_up" | null;
 }
 
 export interface SimulatorRunList {
@@ -104,7 +114,7 @@ export interface SimulatorPreset {
   id: string;
   label: string;
   description: string;
-  kind: "barge_in" | "backchannel";
+  kind: "barge_in" | "backchannel" | "steered";
   languages: string[];
   trigger_after_ms: number;
 }
@@ -181,6 +191,27 @@ export async function getRun(runId: string): Promise<SimulatorRunDetail> {
 
 export async function deleteRun(runId: string): Promise<void> {
   return apiFetch<void>(`/simulator/runs/${encodeURIComponent(runId)}`, { method: "DELETE" });
+}
+
+export type SimulatorCommand = { type: "say"; text: string } | { type: "interrupt" } | { type: "finish" };
+
+export interface SimulatorLiveBatch {
+  status: RunStatus;
+  events: LiveWire[];
+  next: number;
+}
+
+/** Tell the simulated caller of a running, assisted call what to do. */
+export async function sendCommand(runId: string, command: SimulatorCommand): Promise<void> {
+  await apiFetch<unknown>(`/simulator/runs/${encodeURIComponent(runId)}/commands`, {
+    method: "POST",
+    body: JSON.stringify(command),
+  });
+}
+
+/** What has happened on a call since position ``after``. */
+export async function getLive(runId: string, after: number): Promise<SimulatorLiveBatch> {
+  return apiFetch<SimulatorLiveBatch>(`/simulator/runs/${encodeURIComponent(runId)}/live?after=${after}`);
 }
 
 /** The recorded audio needs the Bearer token, so it is fetched as a blob for an <audio> element. */

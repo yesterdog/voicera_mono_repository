@@ -203,3 +203,31 @@ describe("labelRows", () => {
     expect(labelRows([m("a", 0)], 0, 1000)).toEqual([0]);
   });
 });
+
+describe("buildConversation for a steered call", () => {
+  const injections = [
+    { kind: "say" as const, text: "आपका नाम?", t_ms: 1000, agent_speaking: false },
+    { kind: "interrupt" as const, text: "रुकिए", t_ms: 6000, agent_speaking: true },
+  ];
+  const events = [
+    ev(300, "bot_started_speaking"),
+    ev(1800, "user_transcript", { text: "आपका नाम" }),
+    ev(6900, "user_transcript", { text: "रुकिए" }),
+  ];
+  it("uses every line the person made the caller say, in order, with what the agent understood", () => {
+    const lines = buildConversation([], { text: "रुकिए", language: "hi", fire_ms: 6000, end_ms: 6300 }, events, injections);
+    const callers = lines.filter((l) => l.speaker === "caller");
+    expect(callers.map((l) => [l.t_ms, l.text, l.kind, l.heard])).toEqual([
+      [1000, "आपका नाम?", "say", "आपका नाम"],
+      [6000, "रुकिए", "interrupt", "रुकिए"],
+    ]);
+  });
+  it("does not draw the single automatic line as well", () => {
+    const lines = buildConversation([], { text: "रुकिए", language: "hi", fire_ms: 6000, end_ms: 6300 }, events, injections);
+    expect(lines.filter((l) => l.speaker === "caller")).toHaveLength(2);
+  });
+  it("is unchanged for automatic runs", () => {
+    const lines = buildConversation([], { text: "रुकिए", language: "hi", fire_ms: 6000, end_ms: 6300 }, events, []);
+    expect(lines.filter((l) => l.speaker === "caller")).toHaveLength(1);
+  });
+});

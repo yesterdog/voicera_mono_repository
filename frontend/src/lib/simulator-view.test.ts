@@ -127,3 +127,18 @@ describe("eventLabel", () => {
     expect(eventLabel("some_new_event")).toBe("some new event");
   });
 });
+
+describe("steered runs", () => {
+  it("explains a call where nothing was interrupted", () => {
+    expect(
+      headline({
+        status: "completed", kind: "steered", verdict_status: "unverified",
+        failure_reason: "no_interruption", error: null,
+      }),
+    ).toBe("You did not interrupt the agent, so there was nothing to verify.");
+  });
+  it("labels what a person does", () => {
+    expect(eventLabel("human_say")).toBe("Caller says a line you typed");
+    expect(checkLabel("interruption_made")).toBe("The caller interrupted the agent");
+  });
+});

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { Card, StatCard } from "@/components/ui/Card";
 import { Spinner } from "@/components/ui/Spinner";
 import { DeleteRunDialog } from "@/components/simulator/DeleteRunDialog";
+import { LiveCall } from "@/components/simulator/LiveCall";
 import { RunTimeline } from "@/components/simulator/RunTimeline";
 import { VerdictBadge } from "@/components/simulator/VerdictBadge";
 import { useRunAudio } from "@/hooks/useRunAudio";
@@ -116,7 +117,7 @@ export function RunDetail({ runId, onNotify }: Props) {
   const markers = useMemo(() => timelineMarkers(run?.events ?? []), [run]);
   const span = useMemo(() => measuredSpan(run?.events ?? [], run?.metrics.stop_latency_ms), [run]);
   const lines = useMemo(
-    () => buildConversation(run?.transcripts ?? [], run?.caller ?? null, run?.events ?? []),
+    () => buildConversation(run?.transcripts ?? [], run?.caller ?? null, run?.events ?? [], run?.injections ?? []),
     [run],
   );
   const activeLine = activeLineIndex(lines, playheadMs);
@@ -202,6 +203,8 @@ export function RunDetail({ runId, onNotify }: Props) {
           {text}
         </p>
       </Card>
+
+      {run.kind === "steered" && active ? <LiveCall run={run} /> : null}
 
       {run.status === "completed" ? (
         <>
@@ -298,6 +301,7 @@ export function RunDetail({ runId, onNotify }: Props) {
                         )}
                         {line.speaker === "caller" ? (
                           <span className="text-xs font-light text-v-muted">
+                            {line.kind === "interrupt" ? "Interruption. " : ""}
                             Agent understood: {line.heard ? `“${line.heard}”` : "nothing (no speech recognised)"}
                           </span>
                         ) : null}

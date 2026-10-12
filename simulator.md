@@ -11,7 +11,7 @@ Canonical docs: `docs/developer/services/simulator.md` (page, API, protocol, ver
 | Testbot | `apps/simulator/` | Protocol, mu-law/L16 codec, session (handshake, silence keepalive), playout model, verifier, presets, caller speech (Sarvam Bulbul), run executor, waveform peaks, behaviours, scenario schema, assertions |
 | Runtime | `apps/runtime/…/simulator_*`, `routes/simulator.py` | `WS /simulator/agent/{org}/{agent}`, gated by `SIMULATOR_ENABLED` (+ optional `X-Simulator-Token`); telemetry observer; no CallLog is created |
 | API | `apps/api/app/{routers,services,tasks}/simulator*` | Org-scoped runs: create/list/detail/audio/delete, filters, RBAC; `SimulatorRuns` collection; ARQ job `run_simulation` |
-| Frontend | `frontend/src/components/simulator/`, `src/app/(app)/simulator/` | List with filters, run detail (timeline, audio, conversation, proof, event log), "Run simulation" dialog |
+| Frontend | `frontend/src/components/simulator/`, `src/app/(app)/simulator/` | List with filters, run detail (timeline, audio, conversation, proof, event log), "Run simulation" dialog, live call panel for assisted runs |
 
 ## Decisions
 - **Any agent can be simulated.** The wire protocol is `?provider=` if given, else the agent's telephony provider, else `vobiz`. Reason: creating a telephony agent through the API provisions an application in the real Vobiz/Plivo account, which a test must not do.
@@ -40,6 +40,9 @@ cd frontend && npm test && npx tsc --noEmit
 - The user's own organisation's agent through the page (no login for that org); my test org was used.
 - VAD-only interruption (`interruption_min_words=0`), the greeting guard, and Marathi against a real agent.
 
+## Assisted calls (added)
+A person can steer a running call: type a line, **Interrupt now**, **End call and verify**. Runner `_steer` in `apps/simulator/runner.py`; commands and live events go through Redis (`app/services/simulator_live.py`); API routes `POST /runs/{id}/commands` and `GET /runs/{id}/live`; UI `LiveCall.tsx`. Creator or admin steers; everyone in the org may watch. Tests: 11 steering (runner), 7 channel, 21 route, 6 job, 19 frontend. Run live against the stack: typed line, interrupt and finish passed through the real agent, and the same flow was driven by clicking in the browser. Known gaps: polling (not WebSocket), the final reply's transcript can be missing after *End call* (reply wait capped at 8 s), the agent's greeting can be interrupted by a typed line if it is sent too early (that is allowed, and recorded).
+
 ## Findings worth knowing
 - Real agents vary run to run: the same agent reacted after 855 ms in one barge-in and 2.0 s in another (it waits for the STT transcript when `interruption_min_words ≥ 1`). Regression thresholds need a distribution, not one run.
 - A one-word "हाँ" did **not** interrupt an agent with `interruption_min_words=1`.
@@ -56,7 +59,7 @@ cd frontend && npm test && npx tsc --noEmit
 1. **Judge the reply** (LLM, Hindi/Marathi) and feed it to the verifier's `next_reply_ok`; build a small human-labelled calibration set.
 2. **Scenario files and thresholds**: wire `scenario.py` / `assertions.py` to the runner, add repeat runs (seeds) for a latency distribution, and a CI/scheduled regression run with an exit code.
 3. **More scenarios**: follow-up question, re-ask on invalid answer (policies exist in `behaviors.py`), a long-running interruption, and Marathi runs against a real Marathi agent.
-4. **Live human steering** (auto / assisted / manual) over a control channel.
+4. **Steering, next slices**: manual mode (the person drives every caller turn), a WebSocket instead of polling, scripted follow-up questions and re-asks that a person can trigger.
 5. **Telephony phase**: the same session over a real Vobiz outbound call; avoid Vobiz-to-Vobiz hairpin; CLI/TRAI rules, concurrency, cost.
 6. Report the upstream Sarvam catalog/language issues; consider wiring `pytest` and `vitest` into CI (the Makefile declares `test*` targets without recipes).
 

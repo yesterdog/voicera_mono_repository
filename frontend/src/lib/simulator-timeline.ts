@@ -1,4 +1,9 @@
-import type { SimulatorCaller, SimulatorEvent, SimulatorTranscript } from "@/lib/api/simulator";
+import type {
+  SimulatorCaller,
+  SimulatorEvent,
+  SimulatorInjection,
+  SimulatorTranscript,
+} from "@/lib/api/simulator";
 
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -94,6 +99,8 @@ export interface ConversationLine {
   text: string | null;
   /** For the caller: what the agent's speech recogniser understood. */
   heard?: string | null;
+  /** For a steered call: whether the person typed the line or pressed "interrupt". */
+  kind?: "say" | "interrupt";
 }
 
 /**
@@ -104,6 +111,7 @@ export function buildConversation(
   transcripts: SimulatorTranscript[],
   caller: SimulatorCaller | null,
   events: SimulatorEvent[],
+  injections: SimulatorInjection[] = [],
 ): ConversationLine[] {
   const lines: ConversationLine[] = [];
   const agentTurns = transcripts.filter((t) => t.role === "assistant");
@@ -118,7 +126,18 @@ export function buildConversation(
     lines.push({ speaker: "agent", t_ms: agentTurns[i].t_ms, text: agentTurns[i].content });
   }
 
-  if (caller && caller.fire_ms !== null) {
+  const heardBetween = (from: number, until: number) =>
+    events
+      .filter((e) => e.name === "user_transcript" && e.t_ms >= from && e.t_ms < until)
+      .sort((a, b) => a.t_ms - b.t_ms)[0]?.text ?? null;
+
+  if (injections.length > 0) {
+    const ordered = [...injections].sort((a, b) => a.t_ms - b.t_ms);
+    ordered.forEach((inj, i) => {
+      const until = ordered[i + 1]?.t_ms ?? Number.POSITIVE_INFINITY;
+      lines.push({ speaker: "caller", t_ms: inj.t_ms, text: inj.text, kind: inj.kind, heard: heardBetween(inj.t_ms, until) });
+    });
+  } else if (caller && caller.fire_ms !== null) {
     const fire = caller.fire_ms;
     const heardEvent = events
       .filter((e) => e.name === "user_transcript" && e.t_ms >= fire)
