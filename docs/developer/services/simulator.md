@@ -39,12 +39,12 @@ All routes are under `/api/v1/simulator`, authenticated with the user's token an
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/presets` | Available scenarios and the languages each supports. |
-| POST | `/runs` | Queue a run: `{agent_id, preset, language}`. Returns 202 with the new run. |
+| POST | `/runs` | Queue a run: `{agent_id, preset, language}`, plus `max_duration_s` (30–1800, assisted calls only; default 300) for how long the call may last. Returns 202 with the new run. |
 | GET | `/runs` | List runs, newest first. Filters: `date_from`, `date_to` (a date or an ISO timestamp, both inclusive), `created_by`, `agent_id`, `language` (repeatable), `status` (repeatable), `verdict` (repeatable), `limit`, `offset`. |
 | GET | `/runs/creators` | Who has created runs, with counts (for the filter). |
 | GET | `/runs/{run_id}` | The full run: verdict, metrics, timeline events, transcripts and waveform. `can_manage` says whether the caller may delete it. |
 | GET | `/runs/{run_id}/audio/{track}` | The recorded audio as WAV; `track` is `mixed`, `bot` or `testbot`. |
-| POST | `/runs/{run_id}/commands` | Steer a running **assisted** call: `{type: "say", text}` (at most 300 characters), `{type: "interrupt"}` or `{type: "finish"}`. The creator or an admin only; 409 if the run is not a running assisted call, 429 if 20 commands are already waiting. |
+| POST | `/runs/{run_id}/commands` | Steer a running **assisted** call: `{type: "say", text}` (at most 300 characters), `{type: "interrupt"}`, `{type: "extend", seconds}` (10–600) or `{type: "finish"}`. The creator or an admin only; 409 if the run is not a running assisted call, 429 if 20 commands are already waiting. |
 | GET | `/runs/{run_id}/live?after=N` | What is happening on a queued or running call: events from position `N`, the position to ask for next, and the run's status. Anyone in the organisation can watch. |
 | POST | `/runs/{run_id}/listen-ticket` | A one-minute ticket for the audio stream of a queued or running call (409 once it has ended). The ticket names one run and carries no `sub`, so it is not a login token. |
 | WS | `/runs/{run_id}/listen?ticket=` | The call's audio, live (see *Listening live*). |
@@ -57,7 +57,8 @@ Runs are stored in the `SimulatorRuns` collection and the audio in MinIO under `
 The **Assisted** scenario hands the caller to a person. The run page of a running call shows the conversation as it happens, a box to say a line as the caller, **Interrupt now**, and **End call and verify**.
 
 - *Say it* speaks the typed line (Sarvam, in the run's language). *Interrupt now* speaks the scenario's interruption line. *End call and verify* stops the call and verifies the **last** interruption with the same checks as an automatic barge-in; a call with no interruption is reported as unverified ("nothing to verify"), and an interruption made while the agent was not speaking is recorded as such and does not pass.
-- Every line the person made the caller say is stored in `injections` and drawn in the conversation and the event log. The call also ends when nobody sends a command for 120 s, after 600 s, or when the agent hangs up (`ended_reason`).
+- Every line the person made the caller say is stored in `injections` and drawn in the conversation and the event log. The call ends when its time is up, when nobody sends a command for 120 s, or when the agent hangs up (`ended_reason`).
+- **Length.** The creator chooses the length before the call (1, 2, 5, 10, 15 or 30 minutes; 5 by default) and the live panel shows the time left, with **+1 min** and **+5 min** to add time while the call runs. A call can be at most 30 minutes long, extensions included; a longer extension is refused. The worker publishes the time remaining at the start, on every extension and every 5 s, and the page counts down locally between reports. Automatic runs end by themselves, so they have no length to set.
 - Mechanism: the API pushes commands onto a Redis list and the page polls `/live` (about every 0.7 s); the worker reads the commands through `RedisChannel` and publishes live events to a second list. Both lists expire after an hour and are deleted when the run ends. Polling was chosen over a WebSocket to keep authentication on the ordinary Bearer token; a WebSocket can replace it without changing the runner, which only sees the `CommandChannel` interface (`apps/simulator/channel.py`).
 
 ## Listening live
@@ -165,6 +166,10 @@ python -m pytest apps/simulator/tests apps/runtime/tests -q
 ```
 
 Run from the repository root. The suite covers the codec (checked against the standard library's G.711), the playout model, the verifier, scenario validation, the session against an in-process fake, and a wire-level end-to-end test that runs a `Session` against the real runtime route, Pipecat transport, and Vobiz/Plivo serializer with a scripted bot in place of STT, LLM, and TTS.
+
+## Downloading the audio
+
+A finished run's recording can be downloaded from its Timeline card (**Download**): the track currently selected (both sides, the agent or the caller) as a WAV named like `simulator-<agent>-<yyyymmdd-hhmmss UTC>-call.wav`. The file is the stored recording, served by `GET /runs/{run_id}/audio/{track}`.
 
 ## Not covered yet
 

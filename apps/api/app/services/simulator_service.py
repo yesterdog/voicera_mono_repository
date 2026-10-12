@@ -19,6 +19,7 @@ from apps.simulator.presets import get_preset
 logger = logging.getLogger(__name__)
 
 COLLECTION = "SimulatorRuns"
+DEFAULT_CALL_S = 300   # an assisted call lasts this long unless its creator chose otherwise
 HEAVY_FIELDS = ("events", "transcripts", "waveform")
 ADMIN_ROLES = frozenset({ROLE_SUPER_ADMIN, ROLE_ADMIN})
 _TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"  # fixed width, so string comparison orders by time
@@ -75,6 +76,7 @@ def create_run(
     agent_name: str,
     preset_id: str,
     language: str,
+    max_duration_s: int | None = None,
 ) -> dict[str, Any]:
     preset = get_preset(preset_id)
     doc: dict[str, Any] = {
@@ -91,6 +93,7 @@ def create_run(
         "preset_label": preset.label,
         "kind": preset.kind,
         "language": language,
+        "max_duration_s": (max_duration_s or DEFAULT_CALL_S) if preset.kind == "steered" else None,
         "verdict_status": None,
         "failure_reason": None,
         "error": None,

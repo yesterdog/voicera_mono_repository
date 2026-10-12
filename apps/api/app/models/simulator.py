@@ -4,13 +4,17 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
+
+from apps.simulator.channel import MAX_CALL_S, MIN_CALL_S
 
 
 class SimulatorRunCreate(BaseModel):
     agent_id: str = Field(min_length=1)
     preset: str = Field(min_length=1)
     language: str = Field(min_length=1)
+    # Assisted calls only: how long the call may last (it can be extended while it runs).
+    max_duration_s: Optional[StrictInt] = Field(None, ge=MIN_CALL_S, le=MAX_CALL_S)
 
 
 class SimulatorRunSummary(BaseModel):
@@ -36,6 +40,7 @@ class SimulatorRunSummary(BaseModel):
     stop_latency_ms: Optional[float] = None
     signal_latency_ms: Optional[float] = None
     duration_ms: Optional[float] = None
+    max_duration_s: Optional[int] = None
     can_manage: bool = False
 
 
@@ -79,6 +84,7 @@ class SimulatorCommand(BaseModel):
 
     type: str
     text: Optional[str] = None
+    seconds: Optional[StrictInt] = None
 
 
 class SimulatorLive(BaseModel):

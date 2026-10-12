@@ -135,3 +135,17 @@ export function headline(run: HeadlineInput): string {
 export function summaryHeadline(run: SimulatorRunSummary, replyStarted?: boolean): string {
   return headline({ ...run, reply_started: replyStarted });
 }
+
+const TRACK_WORD: Record<string, string> = { mixed: "call", bot: "agent", testbot: "caller" };
+
+/** A file name for a downloaded recording: agent, start of the call, and which track it is. */
+export function audioFileName(run: { agent_name: string; created_at: string }, track: string): string {
+  const agent =
+    run.agent_name
+      .toLowerCase()
+      .replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")
+      .replace(/^-+|-+$/g, "") || "agent";
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/.exec(run.created_at);
+  const when = m ? `${m[1]}${m[2]}${m[3]}-${m[4]}${m[5]}${m[6]}` : "";
+  return ["simulator", agent, when, TRACK_WORD[track] ?? track].filter(Boolean).join("-") + ".wav";
+}

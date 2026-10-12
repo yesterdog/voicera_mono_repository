@@ -29,7 +29,7 @@ export function useLiveCall(runId: string, enabled: boolean) {
         if (batch.events.length > 0) {
           setLive((prev) => ({
             runId,
-            state: applyLive(prev.runId === runId ? prev.state : emptyLive, batch.events),
+            state: applyLive(prev.runId === runId ? prev.state : emptyLive, batch.events, performance.now()),
           }));
         }
         if (batch.status !== "queued" && batch.status !== "running") return;

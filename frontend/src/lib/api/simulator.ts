@@ -86,6 +86,8 @@ export interface SimulatorRunSummary {
   stop_latency_ms: number | null;
   signal_latency_ms: number | null;
   duration_ms: number | null;
+  /** Assisted calls only: how long the call may last, before any extension. */
+  max_duration_s: number | null;
   can_manage: boolean;
 }
 
@@ -170,6 +172,7 @@ export async function createRun(payload: {
   agent_id: string;
   preset: string;
   language: string;
+  max_duration_s?: number;
 }): Promise<SimulatorRunSummary> {
   return apiFetch<SimulatorRunSummary>("/simulator/runs", {
     method: "POST",
@@ -194,7 +197,11 @@ export async function deleteRun(runId: string): Promise<void> {
   return apiFetch<void>(`/simulator/runs/${encodeURIComponent(runId)}`, { method: "DELETE" });
 }
 
-export type SimulatorCommand = { type: "say"; text: string } | { type: "interrupt" } | { type: "finish" };
+export type SimulatorCommand =
+  | { type: "say"; text: string }
+  | { type: "interrupt" }
+  | { type: "extend"; seconds: number }
+  | { type: "finish" };
 
 export interface SimulatorLiveBatch {
   status: RunStatus;

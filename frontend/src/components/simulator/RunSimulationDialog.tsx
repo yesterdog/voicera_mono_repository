@@ -10,6 +10,7 @@ import { listAgents } from "@/lib/api-client";
 import { ApiError } from "@/lib/api/http";
 import { createRun, listPresets, type SimulatorPreset, type SimulatorRunSummary } from "@/lib/api/simulator";
 import type { AgentApiResponse } from "@/lib/api-types";
+import { DEFAULT_LENGTH_S, LENGTH_OPTIONS_S, MAX_CALL_S, lengthLabel } from "@/lib/simulator-live";
 import { languageLabel } from "@/lib/simulator-view";
 
 interface Props {
@@ -44,6 +45,7 @@ function RunSimulationForm({ onClose, onCreated }: Omit<Props, "open">) {
   const [agentChoice, setAgentChoice] = useState<string | null>(null);
   const [presetChoice, setPresetChoice] = useState<string | null>(null);
   const [languageChoice, setLanguageChoice] = useState<string | null>(null);
+  const [lengthChoice, setLengthChoice] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -74,12 +76,22 @@ function RunSimulationForm({ onClose, onCreated }: Omit<Props, "open">) {
   const supported = preset?.languages ?? ["hi", "mr"];
   const language = languageChoice ?? (primary && supported.includes(primary) ? primary : (supported[0] ?? "hi"));
 
+  const steered = preset?.kind === "steered";
+  const lengthS = lengthChoice ?? DEFAULT_LENGTH_S;
+
   async function submit() {
     if (!agentId || !presetId) return;
     setSubmitting(true);
     setError("");
     try {
-      onCreated(await createRun({ agent_id: agentId, preset: presetId, language }));
+      onCreated(
+        await createRun({
+          agent_id: agentId,
+          preset: presetId,
+          language,
+          ...(steered ? { max_duration_s: lengthS } : {}),
+        }),
+      );
     } catch (err) {
       setError(err instanceof ApiError || err instanceof Error ? err.message : "Couldn't start the run.");
       setSubmitting(false);
@@ -158,9 +170,29 @@ function RunSimulationForm({ onClose, onCreated }: Omit<Props, "open">) {
             </Select>
           </label>
 
+          {steered ? (
+            <label className="flex flex-col gap-1.5">
+              <span className="text-[13px] font-medium text-v-body">Call length</span>
+              <Select aria-label="Call length" value={String(lengthS)} onChange={(e) => setLengthChoice(Number(e.target.value))}>
+                {LENGTH_OPTIONS_S.map((seconds) => (
+                  <option key={seconds} value={seconds}>
+                    {lengthLabel(seconds)}
+                  </option>
+                ))}
+              </Select>
+              <span className="text-xs font-light text-v-muted">
+                The call ends when this time is up. You can add time while it is running, up to{" "}
+                {MAX_CALL_S / 60} minutes in all.
+              </span>
+            </label>
+          ) : null}
+
           <p className="rounded-v-md bg-v-pale px-3.5 py-2.5 text-xs font-light leading-relaxed text-v-muted-2">
             The caller&apos;s voice uses your organisation&apos;s Sarvam key (Integrations), and the agent runs
-            with its own providers, so a run uses a little of both quotas. It takes about 10–30 seconds.
+            with its own providers, so a run uses a little of both quotas.{" "}
+            {steered
+              ? "An assisted call lasts until you end it or its time runs out."
+              : "It takes about 10–30 seconds."}
           </p>
         </>
       )}

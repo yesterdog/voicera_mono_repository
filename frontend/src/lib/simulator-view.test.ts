@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  audioFileName,
   checkLabel,
   eventLabel,
   formatMs,
@@ -140,5 +141,26 @@ describe("steered runs", () => {
   it("labels what a person does", () => {
     expect(eventLabel("human_say")).toBe("Caller says a line you typed");
     expect(checkLabel("interruption_made")).toBe("The caller interrupted the agent");
+  });
+});
+
+
+describe("audioFileName", () => {
+  const run = { agent_name: "Simulator Hindi EMI", created_at: "2026-10-12T15:29:07.123456Z" };
+  it("names the file after the agent, the start of the call and the track", () => {
+    expect(audioFileName(run, "mixed")).toBe("simulator-simulator-hindi-emi-20261012-152907-call.wav");
+    expect(audioFileName(run, "bot")).toBe("simulator-simulator-hindi-emi-20261012-152907-agent.wav");
+    expect(audioFileName(run, "testbot")).toBe("simulator-simulator-hindi-emi-20261012-152907-caller.wav");
+  });
+  it("keeps letters of any script and drops anything a file system dislikes", () => {
+    expect(audioFileName({ ...run, agent_name: "शिकायत / Intake: #1" }, "mixed")).toBe(
+      "simulator-शिकायत-intake-1-20261012-152907-call.wav",
+    );
+  });
+  it("falls back when the name has nothing usable", () => {
+    expect(audioFileName({ ...run, agent_name: "///" }, "mixed")).toBe("simulator-agent-20261012-152907-call.wav");
+  });
+  it("copes with a timestamp it cannot read", () => {
+    expect(audioFileName({ ...run, created_at: "nonsense" }, "mixed")).toBe("simulator-simulator-hindi-emi-call.wav");
   });
 });

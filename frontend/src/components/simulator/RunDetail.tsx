@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, CheckCircle2, MinusCircle, Pause, Play, RotateCcw, Trash2, XCircle } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Download, MinusCircle, Pause, Play, RotateCcw, Trash2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card, StatCard } from "@/components/ui/Card";
 import { Spinner } from "@/components/ui/Spinner";
@@ -18,7 +18,15 @@ import {
   type AudioTrack,
   type SimulatorRunDetail,
 } from "@/lib/api/simulator";
-import { checkLabel, eventLabel, formatMs, headline, languageLabel, runIsActive } from "@/lib/simulator-view";
+import {
+  audioFileName,
+  checkLabel,
+  eventLabel,
+  formatMs,
+  headline,
+  languageLabel,
+  runIsActive,
+} from "@/lib/simulator-view";
 import {
   activeLineIndex,
   buildConversation,
@@ -107,6 +115,16 @@ export function RunDetail({ runId, onNotify }: Props) {
     }
   }
 
+  function downloadAudio() {
+    if (!run || !audio.url) return;
+    const link = document.createElement("a");
+    link.href = audio.url;
+    link.download = audioFileName(run, activeTrack);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+
   function changeTrack(next: AudioTrack) {
     // Switching the source restarts playback; remember where we were.
     resumeRef.current = { at: playheadMs, play: playing };
@@ -126,7 +144,12 @@ export function RunDetail({ runId, onNotify }: Props) {
     if (!run) return;
     setRerunning(true);
     try {
-      const next = await createRun({ agent_id: run.agent_id, preset: run.preset_id, language: run.language });
+      const next = await createRun({
+        agent_id: run.agent_id,
+        preset: run.preset_id,
+        language: run.language,
+        ...(run.max_duration_s ? { max_duration_s: run.max_duration_s } : {}),
+      });
       router.push(`/simulator/${next.run_id}`);
     } catch (err) {
       onNotify("Couldn't start the run", err instanceof Error ? err.message : "Try again.");
@@ -239,6 +262,16 @@ export function RunDetail({ runId, onNotify }: Props) {
                   <Button size="sm" variant="outline" onClick={togglePlay} disabled={!audio.url}>
                     {playing ? <Pause className="size-3.5" strokeWidth={2} /> : <Play className="size-3.5" strokeWidth={2} />}
                     {playing ? "Pause" : "Play"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={downloadAudio}
+                    disabled={!audio.url}
+                    aria-label={activeTrack === "mixed" ? "Download the full call audio" : `Download the ${activeTrack === "bot" ? "agent" : "caller"} audio`}
+                  >
+                    <Download className="size-3.5" strokeWidth={2} />
+                    Download
                   </Button>
                   <span className="font-mono text-xs tabular-nums text-v-muted">
                     {(playheadMs / 1000).toFixed(1)} / {(durationMs / 1000).toFixed(1)} s

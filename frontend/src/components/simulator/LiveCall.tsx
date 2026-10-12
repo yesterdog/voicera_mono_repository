@@ -1,14 +1,23 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Hand, Headphones, Mic, PhoneOff, Send, Square } from "lucide-react";
+import { Hand, Headphones, Mic, PhoneOff, Send, Square, Timer } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Spinner } from "@/components/ui/Spinner";
 import { useLiveAudio } from "@/hooks/useLiveAudio";
 import { useLiveCall } from "@/hooks/useLiveCall";
+import { useNow } from "@/hooks/useNow";
 import { sendCommand, type SimulatorCommand, type SimulatorRunDetail } from "@/lib/api/simulator";
-import { endedLabel, sayProblem } from "@/lib/simulator-live";
+import {
+  EXTENSIONS,
+  canExtend,
+  endedLabel,
+  formatClock,
+  isRunningLow,
+  sayProblem,
+  timeLeft,
+} from "@/lib/simulator-live";
 
 interface Props {
   run: SimulatorRunDetail;
@@ -19,6 +28,8 @@ export function LiveCall({ run }: Props) {
   const { state, error: connectionError } = useLiveCall(run.run_id, true);
   const audio = useLiveAudio(run.run_id);
   const steered = run.kind === "steered";
+  const now = useNow(500);
+  const remaining = state.ended ? null : timeLeft(state.time, now);
   const [text, setText] = useState("");
   const [problem, setProblem] = useState("");
   const [sending, setSending] = useState(false);
@@ -66,7 +77,24 @@ export function LiveCall({ run }: Props) {
   return (
     <Card className="flex flex-col gap-4 p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <span className="text-sm font-semibold">Live call</span>
+        <span className="flex items-center gap-3">
+          <span className="text-sm font-semibold">Live call</span>
+          {remaining !== null && state.time ? (
+            <span
+              className={`flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-xs tabular-nums ${
+                isRunningLow(remaining)
+                  ? "border-v-danger-line bg-v-danger-pale text-v-danger"
+                  : "border-v-line bg-white text-v-body"
+              }`}
+              role="timer"
+              aria-label="Time remaining"
+            >
+              <Timer className="size-3.5" strokeWidth={1.9} />
+              {formatClock(remaining)} left
+              <span className="text-v-muted">of {formatClock(state.time.limitS)}</span>
+            </span>
+          ) : null}
+        </span>
         <span className="flex items-center gap-2 text-xs text-v-muted" role="status">
           {!state.started || state.ended ? null : (
             <span
@@ -188,6 +216,18 @@ export function LiveCall({ run }: Props) {
               <Hand className="size-3.5" strokeWidth={1.9} />
               Interrupt now
             </Button>
+            {EXTENSIONS.map((extension) => (
+              <Button
+                key={extension.seconds}
+                variant="outline"
+                onClick={() => send({ type: "extend", seconds: extension.seconds })}
+                disabled={!steerable || sending || !canExtend(state.time, extension.seconds)}
+                aria-label={`Add ${extension.seconds / 60} minute${extension.seconds === 60 ? "" : "s"} to the call`}
+              >
+                <Timer className="size-3.5" strokeWidth={1.9} />
+                {extension.label}
+              </Button>
+            ))}
             <Button variant="outline" onClick={() => send({ type: "finish" })} disabled={!steerable || sending}>
               <PhoneOff className="size-3.5" strokeWidth={1.9} />
               End call and verify

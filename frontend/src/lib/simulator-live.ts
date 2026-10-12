@@ -1,6 +1,15 @@
 /** Live state of a call a person is steering, built from the events the API relays. */
 
 export const MAX_SAY_CHARS = 300;
+/** Longest call, extensions included. The API enforces the same limit. */
+export const MAX_CALL_S = 1800;
+export const DEFAULT_LENGTH_S = 300;
+export const LENGTH_OPTIONS_S = [60, 120, 300, 600, 900, 1800];
+export const EXTENSIONS = [
+  { seconds: 60, label: "+1 min" },
+  { seconds: 300, label: "+5 min" },
+];
+const RUNNING_LOW_S = 30;
 
 export type LiveWire =
   | { type: "started"; language?: string }
@@ -8,6 +17,8 @@ export type LiveWire =
   | { type: "transcript"; t_ms: number; role: string; content: string }
   | { type: "injected"; kind: "say" | "interrupt"; text: string; t_ms: number; agent_speaking: boolean }
   | { type: "rejected"; reason: string }
+  | { type: "time"; remaining_s: number; limit_s: number }
+  | { type: "extended"; seconds: number; limit_s: number }
   | { type: "ended"; reason: string }
   | { type: "unreadable" };
 
@@ -22,23 +33,33 @@ export interface LiveLine {
   agentSpeaking?: boolean;
 }
 
+/** The time left on the call, as last reported, and when (on the page's clock) it was received. */
+export interface CallTime {
+  remainingS: number;
+  limitS: number;
+  atMs: number;
+}
+
 export interface LiveState {
   lines: LiveLine[];
   agentSpeaking: boolean;
   started: boolean;
   ended: string | null;
   notice: string | null;
+  time: CallTime | null;
 }
 
-export const emptyLive: LiveState = { lines: [], agentSpeaking: false, started: false, ended: null, notice: null };
+export const emptyLive: LiveState = {
+  lines: [], agentSpeaking: false, started: false, ended: null, notice: null, time: null,
+};
 
 function byTime(lines: LiveLine[]): LiveLine[] {
   return [...lines].sort((a, b) => a.t_ms - b.t_ms);
 }
 
 /** Fold new events into the state. Pure: the given state is never modified. */
-export function applyLive(state: LiveState, events: LiveWire[]): LiveState {
-  let { agentSpeaking, started, ended, notice } = state;
+export function applyLive(state: LiveState, events: LiveWire[], nowMs = 0): LiveState {
+  let { agentSpeaking, started, ended, notice, time } = state;
   let lines = state.lines.map((l) => ({ ...l }));
 
   for (const e of events) {
@@ -76,6 +97,9 @@ export function applyLive(state: LiveState, events: LiveWire[]): LiveState {
       case "rejected":
         notice = e.reason;
         break;
+      case "time":
+        time = { remainingS: e.remaining_s, limitS: e.limit_s, atMs: nowMs };
+        break;
       case "ended":
         ended = e.reason;
         agentSpeaking = false;
@@ -85,7 +109,7 @@ export function applyLive(state: LiveState, events: LiveWire[]): LiveState {
     }
   }
   lines = byTime(lines);
-  return { lines, agentSpeaking, started, ended, notice };
+  return { lines, agentSpeaking, started, ended, notice, time };
 }
 
 export function endedLabel(reason: string): string {
@@ -95,7 +119,7 @@ export function endedLabel(reason: string): string {
     case "idle":
       return "The call ended because no commands were sent for a while.";
     case "max_duration":
-      return "The call reached the longest time a call may last.";
+      return "The call reached its time limit.";
     case "hung_up":
       return "The agent hung up.";
     default:
@@ -109,4 +133,31 @@ export function sayProblem(text: string): string | null {
   if (!trimmed) return "Type what the caller should say.";
   if (trimmed.length > MAX_SAY_CHARS) return `Keep it to ${MAX_SAY_CHARS} characters or fewer.`;
   return null;
+}
+
+/** Seconds left now: the last reported figure minus the time since it arrived. */
+export function timeLeft(time: CallTime | null, nowMs: number): number | null {
+  if (!time) return null;
+  return Math.max(0, time.remainingS - (nowMs - time.atMs) / 1000);
+}
+
+/** m:ss, rounded up so the final second is shown rather than skipped. */
+export function formatClock(seconds: number): string {
+  const total = Math.max(0, Math.ceil(seconds));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+export function isRunningLow(seconds: number | null): boolean {
+  return seconds !== null && seconds <= RUNNING_LOW_S;
+}
+
+export function lengthLabel(seconds: number): string {
+  if (seconds % 60 !== 0) return `${seconds} seconds`;
+  const minutes = seconds / 60;
+  return minutes === 1 ? "1 minute" : `${minutes} minutes`;
+}
+
+/** Whether ``extraS`` more seconds still keeps the call within the longest allowed. */
+export function canExtend(time: CallTime | null, extraS: number): boolean {
+  return time !== null && time.limitS + extraS <= MAX_CALL_S;
 }

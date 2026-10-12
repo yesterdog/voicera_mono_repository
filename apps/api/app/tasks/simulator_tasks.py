@@ -87,7 +87,8 @@ async def run_simulation(ctx: dict[str, Any], org_id: str, run_id: str) -> None:
                 RunRequest(
                     url=simulator_url(settings.SIMULATOR_RUNTIME_URL, org_id, run["agent_id"]),
                     preset_id=run["preset_id"], language=run["language"], out_dir=Path(tmp),
-                    token=settings.SIMULATOR_TOKEN or None, call_sid=run_id),
+                    token=settings.SIMULATOR_TOKEN or None, call_sid=run_id,
+                    max_duration_s=run.get("max_duration_s") or simulator_service.DEFAULT_CALL_S),
                 synth, channel=channel,
             )
             storage = MinIOStorage()

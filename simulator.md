@@ -46,6 +46,9 @@ A person can steer a running call: type a line, **Interrupt now**, **End call an
 ## Listening live (added)
 Any running call can be heard from its run page (**Listen live**, agent and caller muted independently, about one second behind). Worker `_LivePump` (runner.py) publishes both sides' PCM through `RedisChannel.publish_audio`; API `POST /runs/{id}/listen-ticket` + `WS /runs/{id}/listen`; browser `useLiveAudio` + `lib/live-audio.ts` (agent queue, cut on `clear`). Every run now gets a channel, so every run also publishes live events. Verified through the Next.js proxy with a real run (format, 11 s of agent audio, 1.9 s of caller audio, a cut, clean end). **Not verified: hearing it.** The automation tab is hidden and never decodes audio, so please press Listen live once on a running call.
 
+## Call length and download (added)
+Assisted calls take a length (30 s to 30 min, default 5 min) when created (`max_duration_s`), show the time left in the live panel (worker `time` events; page counts down locally) and can be extended with `+1 min` / `+5 min` (`extend` command, runner `_steer`; refused beyond 30 min in all). Job timeout is 2400 s. The run page has a **Download** button for the selected audio track (`audioFileName` in `simulator-view.ts`). Verified live: a 30 s call ended on its own at 30 s; an extension raised the limit to 90 s; the dialog, countdown (5:45 left of 6:00 after +1 min) and download filename were checked in the browser (the file save itself was intercepted, not performed).
+
 ## Findings worth knowing
 - Real agents vary run to run: the same agent reacted after 855 ms in one barge-in and 2.0 s in another (it waits for the STT transcript when `interruption_min_words ≥ 1`). Regression thresholds need a distribution, not one run.
 - A one-word "हाँ" did **not** interrupt an agent with `interruption_min_words=1`.

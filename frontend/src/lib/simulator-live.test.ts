@@ -1,10 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
   applyLive,
+  canExtend,
+  DEFAULT_LENGTH_S,
   emptyLive,
   endedLabel,
+  EXTENSIONS,
+  formatClock,
+  isRunningLow,
+  LENGTH_OPTIONS_S,
+  lengthLabel,
+  MAX_CALL_S,
   MAX_SAY_CHARS,
   sayProblem,
+  timeLeft,
   type LiveWire,
 } from "@/lib/simulator-live";
 
@@ -18,7 +27,7 @@ const injected = (t: number, kind: "say" | "interrupt", text: string, speaking =
 describe("applyLive", () => {
   it("starts empty", () => {
     expect(emptyLive).toEqual({
-      lines: [], agentSpeaking: false, started: false, ended: null, notice: null,
+      lines: [], agentSpeaking: false, started: false, ended: null, notice: null, time: null,
     });
   });
 
@@ -103,7 +112,7 @@ describe("endedLabel", () => {
   it("says why a call ended in plain words", () => {
     expect(endedLabel("finished")).toMatch(/ended the call/i);
     expect(endedLabel("idle")).toMatch(/no commands|inactiv|idle/i);
-    expect(endedLabel("max_duration")).toMatch(/time limit|longest/i);
+    expect(endedLabel("max_duration")).toBe("The call reached its time limit.");
     expect(endedLabel("hung_up")).toMatch(/agent hung up/i);
     expect(endedLabel("something_new")).toBe("The call ended.");
   });
@@ -115,5 +124,62 @@ describe("sayProblem", () => {
     expect(sayProblem("x".repeat(MAX_SAY_CHARS + 1))).toMatch(String(MAX_SAY_CHARS));
     expect(sayProblem("x".repeat(MAX_SAY_CHARS))).toBeNull();
     expect(sayProblem("नमस्ते")).toBeNull();
+  });
+});
+
+
+describe("call length", () => {
+  it("remembers the latest time remaining and when it was received", () => {
+    const s = applyLive(emptyLive, [{ type: "time", remaining_s: 120, limit_s: 300 }], 5000);
+    expect(s.time).toEqual({ remainingS: 120, limitS: 300, atMs: 5000 });
+    const later = applyLive(s, [{ type: "time", remaining_s: 100, limit_s: 300 }], 25000);
+    expect(later.time).toEqual({ remainingS: 100, limitS: 300, atMs: 25000 });
+  });
+
+  it("keeps the time when other events arrive", () => {
+    const s = applyLive(emptyLive, [{ type: "time", remaining_s: 120, limit_s: 300 }], 1000);
+    expect(applyLive(s, [{ type: "started" }], 2000).time).toEqual(s.time);
+  });
+
+  it("counts down from the moment the figure was received", () => {
+    const time = { remainingS: 120, limitS: 300, atMs: 5000 };
+    expect(timeLeft(time, 5000)).toBe(120);
+    expect(timeLeft(time, 15000)).toBe(110);
+    expect(timeLeft(time, 999999)).toBe(0);
+    expect(timeLeft(null, 0)).toBeNull();
+  });
+
+  it("shows whole seconds as m:ss, rounding up so the last second is not skipped", () => {
+    expect(formatClock(272)).toBe("4:32");
+    expect(formatClock(0)).toBe("0:00");
+    expect(formatClock(0.2)).toBe("0:01");
+    expect(formatClock(59.4)).toBe("1:00");
+    expect(formatClock(1800)).toBe("30:00");
+    expect(formatClock(-3)).toBe("0:00");
+  });
+
+  it("warns when little time is left", () => {
+    expect(isRunningLow(30)).toBe(true);
+    expect(isRunningLow(31)).toBe(false);
+    expect(isRunningLow(null)).toBe(false);
+  });
+
+  it("offers sensible lengths, with a default among them, within the longest allowed", () => {
+    expect(LENGTH_OPTIONS_S).toContain(DEFAULT_LENGTH_S);
+    expect(DEFAULT_LENGTH_S).toBe(300);
+    expect(Math.max(...LENGTH_OPTIONS_S)).toBe(MAX_CALL_S);
+    expect(Math.min(...LENGTH_OPTIONS_S)).toBeGreaterThanOrEqual(30);
+    expect(lengthLabel(60)).toBe("1 minute");
+    expect(lengthLabel(300)).toBe("5 minutes");
+    expect(lengthLabel(30)).toBe("30 seconds");
+  });
+
+  it("only offers an extension that keeps the call within the longest allowed", () => {
+    expect(EXTENSIONS.map((e) => e.seconds)).toEqual([60, 300]);
+    expect(canExtend({ remainingS: 100, limitS: 300, atMs: 0 }, 300)).toBe(true);
+    expect(canExtend({ remainingS: 100, limitS: 1600, atMs: 0 }, 300)).toBe(false);
+    expect(canExtend({ remainingS: 100, limitS: 1740, atMs: 0 }, 60)).toBe(true);
+    expect(canExtend({ remainingS: 100, limitS: 1741, atMs: 0 }, 60)).toBe(false);
+    expect(canExtend(null, 60)).toBe(false);
   });
 });

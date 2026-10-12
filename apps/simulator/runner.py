@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from . import audio, waveform
-from .channel import CommandChannel, validate_command
+from .channel import MAX_CALL_S, CommandChannel, validate_command
 from .presets import priming_line, resolve
 from .session import HandshakeError, Session
 from .verifier import verify_backchannel, verify_barge_in
@@ -51,7 +51,8 @@ class RunRequest:
     prime_timeout_s: float = 20.0    # how long the agent gets to answer the priming line
     idle_timeout_s: float = 120.0    # steered: end the call if nobody sends a command for this long
     max_duration_s: float = 600.0    # steered: hard limit on the call
-    command_poll_s: float = 0.25     # steered: how often live events are published
+    command_poll_s: float = 0.25     # steered: how long to wait for a command before checking the clock
+    time_interval_s: float = 5.0     # steered: how often the time remaining is re-published
     stop_window_ms: float = 6000.0
     bins: int = 600
 
@@ -123,7 +124,7 @@ async def execute_run(req: RunRequest, synth: SynthFn,
                 await pump.begin(s)
             try:
                 if preset.kind == "steered":
-                    await _steer(req, text, synth, s, doc, channel)
+                    await _steer(req, text, synth, s, doc, channel, pump)
                 else:
                     await _drive(req, preset, text, trigger, synth, s, doc)
             finally:
@@ -241,6 +242,9 @@ class _LivePump:
         self._transcripts = 0
         self._task: Optional[asyncio.Task] = None
         self._audio = getattr(channel, "publish_audio", None)
+        self.time_source: Optional[Callable[[], Dict[str, Any]]] = None   # -> the "time" event
+        self.time_interval_s = 5.0
+        self._last_time = float("-inf")
 
     def tap(self, kind: str, pcm: bytes) -> None:
         if self._audio is not None:
@@ -277,9 +281,17 @@ class _LivePump:
         except Exception:
             pass
 
+    async def publish_time(self) -> None:
+        if self.time_source is not None:
+            self._last_time = asyncio.get_running_loop().time()
+            await self._safely(self.channel.publish({"type": "time", **self.time_source()}))
+
     async def flush(self) -> None:
         if self.s is None:
             return
+        if (self.time_source is not None
+                and asyncio.get_running_loop().time() - self._last_time >= self.time_interval_s):
+            await self.publish_time()
         for e in list(self.s.events.events):
             if e.name in _TIMELINE_EVENTS and id(e) not in self._events:
                 self._events.add(id(e))
@@ -306,18 +318,26 @@ def _merge(frames: List[tuple]) -> List[tuple]:
 
 
 async def _steer(req: RunRequest, interrupt_line: str, synth: SynthFn, s: Session,
-                 doc: Dict[str, Any], channel: CommandChannel) -> None:
+                 doc: Dict[str, Any], channel: CommandChannel, pump: Optional["_LivePump"] = None) -> None:
     loop = asyncio.get_running_loop()
     began = loop.time()
     last_command = began
     last_interrupt = None   # (fire, end, pcm, speech_before)
     reason = None
+    limit_s = float(req.max_duration_s)
+
+    def clock() -> Dict[str, Any]:
+        return {"remaining_s": round(max(0.0, limit_s - (loop.time() - began)), 1), "limit_s": limit_s}
+
+    if pump is not None:
+        pump.time_source, pump.time_interval_s = clock, req.time_interval_s
+        await pump.publish_time()
 
     while reason is None:
         now = loop.time()
         if s.close_info is not None:
             reason = "hung_up"
-        elif now - began >= req.max_duration_s:
+        elif now - began >= limit_s:
             reason = "max_duration"
         elif now - last_command >= req.idle_timeout_s:
             reason = "idle"
@@ -334,6 +354,17 @@ async def _steer(req: RunRequest, interrupt_line: str, synth: SynthFn, s: Sessio
         if command["type"] == "finish":
             reason = "finished"
             break
+        if command["type"] == "extend":
+            if limit_s + command["seconds"] > MAX_CALL_S:
+                await channel.publish({"type": "rejected", "reason":
+                    f"A call can be at most {MAX_CALL_S // 60} minutes long; this one is already "
+                    f"{limit_s / 60:.0f} minutes."})
+                continue
+            limit_s += command["seconds"]
+            await channel.publish({"type": "extended", "seconds": command["seconds"], "limit_s": limit_s})
+            if pump is not None:
+                await pump.publish_time()
+            continue
         interrupting = command["type"] == "interrupt"
         text = interrupt_line if interrupting else command["text"].strip()
         try:

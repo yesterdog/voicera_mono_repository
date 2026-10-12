@@ -5,11 +5,16 @@ events to, a ``CommandChannel``. The worker supplies one backed by Redis; tests 
 in-memory queue.
 
 Commands (dicts): ``{"type": "say", "text": ...}``, ``{"type": "interrupt"}``,
-``{"type": "finish"}``. Anything else is rejected, never fatal.
+``{"type": "extend", "seconds": N}`` (add time to the call), ``{"type": "finish"}``.
+Anything else is rejected, never fatal.
 """
 from typing import Any, Dict, Optional, Protocol
 
 MAX_SAY_CHARS = 300
+MIN_CALL_S = 30         # shortest call a person can ask for
+MAX_CALL_S = 1800       # longest call, extensions included (30 minutes)
+MIN_EXTEND_S = 10
+MAX_EXTEND_S = 600
 
 
 class CommandChannel(Protocol):
@@ -31,6 +36,13 @@ def validate_command(command: Any) -> Optional[str]:
     kind = command.get("type")
     if kind in ("interrupt", "finish"):
         return None
+    if kind == "extend":
+        seconds = command.get("seconds")
+        if isinstance(seconds, bool) or not isinstance(seconds, int):
+            return "Extending needs a whole number of seconds."
+        if not MIN_EXTEND_S <= seconds <= MAX_EXTEND_S:
+            return f"Extend by between {MIN_EXTEND_S} and {MAX_EXTEND_S} seconds."
+        return None
     if kind == "say":
         text = command.get("text")
         if not isinstance(text, str) or not text.strip():
@@ -38,4 +50,4 @@ def validate_command(command: Any) -> Optional[str]:
         if len(text.strip()) > MAX_SAY_CHARS:
             return f"The line is too long: at most {MAX_SAY_CHARS} characters."
         return None
-    return f"Unknown command {kind!r}; expected say, interrupt or finish."
+    return f"Unknown command {kind!r}; expected say, interrupt, extend or finish."

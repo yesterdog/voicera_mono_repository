@@ -185,3 +185,65 @@ def test_a_steered_run_needs_a_channel_and_fails_before_connecting(tmp_path):
                 await execute_run(request(bot, tmp_path), Synth())
             assert bot.got_start is None
     run(main())
+
+
+# ---- the length of a call: set before, extended during, shown as time remaining ----------------
+
+async def extend_then_finish(ch, bot):
+    await asyncio.sleep(0.4)
+    ch.send({"type": "extend", "seconds": 10})
+    await asyncio.sleep(1.4)
+    ch.send({"type": "finish"})
+
+
+def test_a_call_can_be_extended_past_its_original_length(tmp_path):
+    result, bot, ch, _ = steer(dict(speak_ms=300), tmp_path, extend_then_finish, max_duration_s=1.0)
+    assert result.doc["ended_reason"] == "finished"            # not "max_duration" at 1.0 s
+
+
+def test_without_an_extension_the_call_ends_at_its_length(tmp_path):
+    async def plan(ch, bot):
+        await asyncio.sleep(1.8)
+        ch.send({"type": "finish"})
+    result, *_ = steer(dict(speak_ms=300), tmp_path, plan, max_duration_s=1.0)
+    assert result.doc["ended_reason"] == "max_duration"
+
+
+def test_the_time_remaining_is_published_at_the_start_and_after_an_extension(tmp_path):
+    result, bot, ch, _ = steer(dict(speak_ms=300), tmp_path, extend_then_finish, max_duration_s=1.0,
+                               time_interval_s=0.2)
+    times = ch.of("time")
+    assert times[0]["limit_s"] == 1.0 and 0.9 <= times[0]["remaining_s"] <= 1.0
+    assert times[-1]["limit_s"] == 11.0 and 8.0 < times[-1]["remaining_s"] < 10.5
+    assert len(times) >= 4                                    # also re-sent regularly, so a display cannot drift
+    after = [t for t in times if t["limit_s"] == 11.0]
+    assert [t["remaining_s"] for t in after] == sorted((t["remaining_s"] for t in after), reverse=True)
+    assert ch.of("extended") == [{"type": "extended", "seconds": 10, "limit_s": 11.0}]
+
+
+def test_a_call_cannot_be_extended_beyond_the_longest_allowed(tmp_path):
+    from apps.simulator.channel import MAX_CALL_S
+
+    async def plan(ch, bot):
+        await asyncio.sleep(0.4)
+        ch.send({"type": "extend", "seconds": 60}, {"type": "finish"})
+    result, bot, ch, _ = steer(dict(speak_ms=300), tmp_path, plan, max_duration_s=MAX_CALL_S - 30)
+    rejected = ch.of("rejected")
+    assert len(rejected) == 1 and "30 minutes" in rejected[0]["reason"]
+    assert ch.of("extended") == []
+    assert ch.of("time")[-1]["limit_s"] == MAX_CALL_S - 30
+
+
+@pytest.mark.parametrize("command", [
+    {"type": "extend"}, {"type": "extend", "seconds": 5}, {"type": "extend", "seconds": 601},
+    {"type": "extend", "seconds": "60"}, {"type": "extend", "seconds": 12.5}, {"type": "extend", "seconds": True},
+])
+def test_an_extension_must_be_a_whole_number_of_seconds_in_range(command):
+    from apps.simulator.channel import validate_command
+    assert validate_command(command)
+
+
+def test_valid_extensions_are_accepted():
+    from apps.simulator.channel import validate_command
+    assert validate_command({"type": "extend", "seconds": 10}) is None
+    assert validate_command({"type": "extend", "seconds": 600}) is None

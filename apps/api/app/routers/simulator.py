@@ -66,7 +66,7 @@ def _summary(doc: dict[str, Any], current_user: dict[str, Any]) -> dict[str, Any
         **{k: doc.get(k) for k in (
             "run_id", "agent_id", "agent_name", "created_by", "created_at", "started_at", "finished_at",
             "status", "preset_id", "preset_label", "kind", "language", "verdict_status", "failure_reason",
-            "error")},
+            "error", "max_duration_s")},
         "stop_latency_ms": metrics.get("stop_latency_ms"),
         "signal_latency_ms": metrics.get("signal_latency_ms"),
         "duration_ms": metrics.get("duration_ms"),
@@ -87,9 +87,11 @@ async def create_run(
     """Queue a simulated call against one of the organisation's agents."""
     org_id = _require_org(current_user)
     try:
-        presets_mod.resolve(body.preset, body.language)
+        preset = presets_mod.resolve(body.preset, body.language)[0]
     except (presets_mod.UnknownPreset, presets_mod.UnknownLanguage) as exc:
         raise HTTPException(422, str(exc)) from exc
+    if body.max_duration_s is not None and preset.kind != "steered":
+        raise HTTPException(422, "Only assisted calls have a length to set: automatic runs end by themselves")
     try:
         agent = agent_service.get_agent(org_id, body.agent_id)
     except AgentNotFoundError as exc:
@@ -99,7 +101,8 @@ async def create_run(
 
     run = simulator_service.create_run(
         org_id, str(current_user["email"]), agent_id=body.agent_id,
-        agent_name=str(agent.get("name") or body.agent_id), preset_id=body.preset, language=body.language)
+        agent_name=str(agent.get("name") or body.agent_id), preset_id=body.preset, language=body.language,
+        max_duration_s=body.max_duration_s)
     try:
         await enqueue_job(FunctionNames.RUN_SIMULATION, org_id, run["run_id"])
     except Exception as exc:

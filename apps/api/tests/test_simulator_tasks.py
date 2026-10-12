@@ -189,7 +189,7 @@ def test_upload_failure_fails_the_run(tmp_path):
 def test_job_is_registered_with_the_worker_and_a_generous_timeout():
     names = {getattr(f, "name", getattr(f, "__name__", None)): f for f in WorkerSettings.functions}
     assert FunctionNames.RUN_SIMULATION.value in names
-    assert getattr(names["run_simulation"], "timeout_s", None) >= 900
+    assert getattr(names["run_simulation"], "timeout_s", None) >= 2400
 
 
 
@@ -215,7 +215,8 @@ def test_a_steered_call_cannot_outlive_the_job_timeout(tmp_path):
         e.go()
         names = {getattr(f, "name", None): f for f in WorkerSettings.functions}
         timeout = names["run_simulation"].timeout_s
-        assert e.seen.request.max_duration_s + 120 <= timeout   # room for the verdict and the upload
+        from apps.simulator.channel import MAX_CALL_S
+        assert MAX_CALL_S + 300 <= timeout   # even the longest call leaves room for the verdict and the upload
 
 
 def test_live_data_is_cleared_when_a_steered_run_ends(tmp_path):
@@ -249,3 +250,16 @@ def test_what_the_person_did_is_stored_with_the_run(tmp_path):
                         "injections": [{"kind": "interrupt", "text": "t", "t_ms": 5.0, "agent_speaking": True}]}
         e.go()
         assert e.doc()["injections"][0]["kind"] == "interrupt" and e.doc()["ended_reason"] == "finished"
+
+
+def test_the_length_the_person_chose_is_the_limit_of_the_call(tmp_path):
+    with Env(tmp_path, preset="steered") as e:
+        e.db["SimulatorRuns"].update_one({"run_id": e.run["run_id"]}, {"$set": {"max_duration_s": 90}})
+        e.go()
+        assert e.seen.request.max_duration_s == 90
+
+
+def test_a_steered_run_stored_without_a_length_uses_the_default(tmp_path):
+    with Env(tmp_path, preset="steered") as e:
+        e.go()
+        assert e.seen.request.max_duration_s == svc.DEFAULT_CALL_S

@@ -161,3 +161,59 @@ def test_an_automatic_run_has_no_injections():
         run = env.seed(status="completed")
         body = env.client.get(f"/api/v1/simulator/runs/{run['run_id']}").json()
         assert body["injections"] == [] and body["ended_reason"] is None
+
+
+# ---------------- the length of a call ----------------
+def create(env, **extra):
+    return env.client.post("/api/v1/simulator/runs", json={
+        "agent_id": "ag1", "preset": "steered", "language": "hi", **extra})
+
+
+def test_the_length_chosen_before_the_call_is_stored_and_returned():
+    with steer_env() as env:
+        res = create(env, max_duration_s=120)
+        assert res.status_code == 202 and res.json()["max_duration_s"] == 120
+        stored = env.db["SimulatorRuns"].find_one({"run_id": res.json()["run_id"]})
+        assert stored["max_duration_s"] == 120
+
+
+def test_an_assisted_call_without_a_chosen_length_gets_the_default():
+    with steer_env() as env:
+        assert create(env).json()["max_duration_s"] == svc.DEFAULT_CALL_S == 300
+
+
+@pytest.mark.parametrize("seconds", [0, 29, 1801, -5])
+def test_a_length_outside_the_allowed_range_is_422(seconds):
+    with steer_env() as env:
+        assert create(env, max_duration_s=seconds).status_code == 422
+        assert env.db["SimulatorRuns"].count_documents({}) == 0
+
+
+def test_the_limits_are_the_documented_ones():
+    with steer_env() as env:
+        assert create(env, max_duration_s=30).status_code == 202
+        assert create(env, max_duration_s=1800).status_code == 202
+
+
+def test_an_automatic_run_has_no_length_to_set():
+    with steer_env() as env:
+        res = env.client.post("/api/v1/simulator/runs", json={
+            "agent_id": "ag1", "preset": "barge_in", "language": "hi", "max_duration_s": 120})
+        assert res.status_code == 422 and "assisted" in res.json()["detail"]
+        ok = env.client.post("/api/v1/simulator/runs", json={"agent_id": "ag1", "preset": "barge_in", "language": "hi"})
+        assert ok.status_code == 202 and ok.json()["max_duration_s"] is None
+
+
+def test_the_creator_can_extend_a_running_call():
+    with steer_env("member", "me@x.com") as env:
+        run_ = env.steered(by="me@x.com")
+        assert env.send(run_["run_id"], {"type": "extend", "seconds": 60}).status_code == 202
+        assert pending(env, run_["run_id"]) == [{"type": "extend", "seconds": 60}]
+
+
+@pytest.mark.parametrize("body", [{"type": "extend"}, {"type": "extend", "seconds": 5},
+                                  {"type": "extend", "seconds": 601}, {"type": "extend", "seconds": "60"}])
+def test_a_bad_extension_is_422(body):
+    with steer_env() as env:
+        run_ = env.steered()
+        assert env.send(run_["run_id"], body).status_code == 422
