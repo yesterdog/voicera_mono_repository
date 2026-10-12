@@ -48,6 +48,7 @@ class RunRequest:
     greeting_timeout_s: float = 40.0
     reaction_timeout_s: float = 10.0
     reply_wait_s: float = 8.0
+    playout_wait_s: float = 45.0     # how long to let the agent's reply keep playing after it was generated
     followup_grace_s: float = 1.5    # a greeting may be followed straight away by a question
     prime_timeout_s: float = 20.0    # how long the agent gets to answer the priming line
     idle_timeout_s: float = 120.0    # steered: end the call if nobody sends a command for this long
@@ -175,6 +176,7 @@ async def _conclude_barge_in(req: RunRequest, s: Session, doc: Dict[str, Any], f
         reply = await _await_reply(s, sig.t_ms, req.reply_wait_s)
         if reply is not None:
             await _await_reply_end(s, reply.t_ms, req.reply_wait_s)
+            await _await_playout_end(s, req.playout_wait_s)
     duration = s.now_ms()
     verdict = verify_barge_in(
         fire, s.playout, s.events, next_reply_ok=None, require_content=False,
@@ -395,6 +397,8 @@ async def _steer(req: RunRequest, interrupt_line: str, synth: SynthFn, s: Sessio
         fire, end, pcm, speech_before = last_interrupt
         await _conclude_barge_in(req, s, doc, fire, end, pcm, speech_before)
     else:
+        if reason in ("finished", "idle") and s.bot_speech_ms() == 0:
+            await _await_playout_end(s, req.playout_wait_s)   # generated, but not yet heard
         duration = s.now_ms()
         _record(req, s, doc, duration, dict(_NO_INTERRUPTION),
                 {"interrupted": False, "duration_ms": _r(duration)})
@@ -471,6 +475,22 @@ async def _await_reply(s: Session, after_ms: float, timeout_s: float):
                                                        source="bot"), timeout=timeout_s)
     except (TimeoutError, ConnectionError):
         return None
+
+
+async def _await_playout_end(s: Session, timeout_s: float) -> None:
+    """Let the agent's speech finish *playing*, not just finish being generated.
+
+    Text-to-speech is generated much faster than it is spoken, so the agent reports that it has
+    stopped long before the caller has heard the end. Hanging up then would cut the end of the
+    reply out of the recording and the live stream. Bounded by ``timeout_s``.
+    """
+    def finished() -> bool:
+        end = s.playout.last_audible_end_ms()
+        return end is None or s.now_ms() >= end
+    try:
+        await s.wait_for(finished, timeout=timeout_s)
+    except (TimeoutError, ConnectionError):
+        pass
 
 
 async def _await_reply_end(s: Session, reply_started_ms: float, timeout_s: float) -> None:

@@ -109,7 +109,7 @@ export function LiveCall({ run }: Props) {
       </div>
 
       <div className="flex flex-wrap items-center gap-3 rounded-v-md border border-v-line bg-v-soft px-3 py-2">
-        {audio.state === "listening" || audio.state === "connecting" ? (
+        {audio.state === "listening" || audio.state === "connecting" || audio.state === "finishing" ? (
           <Button size="sm" variant="outline" onClick={audio.stop}>
             <Square className="size-3.5" strokeWidth={1.9} />
             Stop listening
@@ -138,6 +138,7 @@ export function LiveCall({ run }: Props) {
         <span className="text-xs text-v-muted" role="status">
           {audio.state === "off" ? "You hear the call about a second behind." : null}
           {audio.state === "listening" ? "Listening — about a second behind the call." : null}
+          {audio.state === "finishing" ? "The call ended; playing the rest of what was said…" : null}
           {audio.state === "ended" ? "The audio stream ended." : null}
         </span>
         {audio.error ? <span className="text-xs text-v-danger">{audio.error}</span> : null}

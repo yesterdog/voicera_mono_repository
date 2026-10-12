@@ -3,6 +3,7 @@ import {
   PLAYBACK_BUFFER_S,
   chunkSeconds,
   decodePcm16,
+  drainSeconds,
   initialPlayback,
   parseControl,
   parseFrame,
@@ -131,5 +132,23 @@ describe("socketUrl", () => {
   it("follows an absolute API base", () => {
     expect(socketUrl("https://api.example.com/api/v1", "/x", here)).toBe("wss://api.example.com/api/v1/x");
     expect(socketUrl("http://localhost:8000/api/v1/", "/x", here)).toBe("ws://localhost:8000/api/v1/x");
+  });
+});
+
+
+describe("drainSeconds", () => {
+  it("is how long the audio already queued will keep playing", () => {
+    const st = planChunk(planChunk(initialPlayback, "agent", 5, 10).state, "caller", 1, 10).state;
+    expect(drainSeconds(st, 10)).toBeCloseTo(PLAYBACK_BUFFER_S + 5);
+    expect(drainSeconds(st, 12)).toBeCloseTo(PLAYBACK_BUFFER_S + 3);
+  });
+  it("is zero when nothing is queued or it has all been played", () => {
+    expect(drainSeconds(initialPlayback, 10)).toBe(0);
+    const st = planChunk(initialPlayback, "agent", 1, 10).state;
+    expect(drainSeconds(st, 100)).toBe(0);
+  });
+  it("covers whichever side has audio queued the longest", () => {
+    const st = planChunk(planChunk(initialPlayback, "agent", 1, 10).state, "caller", 4, 10).state;
+    expect(drainSeconds(st, 10)).toBeCloseTo(PLAYBACK_BUFFER_S + 4);
   });
 });

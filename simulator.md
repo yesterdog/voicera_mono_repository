@@ -52,6 +52,9 @@ Assisted calls take a length (30 s to 30 min, default 5 min) when created (`max_
 ## Languages and mixed speech (added)
 The caller speaks 10 languages (`apps/simulator/languages.py`): hi, mr, en, bn, ta, te, gu, kn, ml, pa; the dropdown lists the agent's own languages first, then the rest (a caution is shown for one the agent lacks). The API no longer requires the agent to be configured for the chosen language. In assisted calls a typed line may mix languages: runs are split by script and each is spoken in its language (`mixed_speech.py`; hi+en tested for real: the agent understood "मुझे अपनी ईएमआई की ड्यू डेट बताइए।"). **The eight new languages' lines are my drafts: have native speakers review them.** All were synthesised and transcribed back for real (word for word). Not tested: a real agent configured for another language (my test agent is Hindi-only), Latin-script Hindi.
 
+## Said vs heard (fixed)
+A user saw a full agent transcript but did not hear all of it. Cause: runs ended when the agent reported it had stopped (TTS finishes generating long before it finishes playing), cutting long replies out of the recording and the live stream; the listener also closed its audio context at once when the stream ended. Fixed test-first (`_await_playout_end` in runner.py, bounded by `playout_wait_s`=45 s; `drainSeconds` in live-audio.ts). Real check: a barge-in run's recording now ends with the reply (last audible 16.1 s, final transcript 16.2 s). Not reproduced on the user's own org. Interrupted turns still show generated text beyond what was heard (runtime transcript behaviour, not simulator).
+
 ## Findings worth knowing
 - Real agents vary run to run: the same agent reacted after 855 ms in one barge-in and 2.0 s in another (it waits for the STT transcript when `interruption_min_words ≥ 1`). Regression thresholds need a distribution, not one run.
 - A one-word "हाँ" did **not** interrupt an agent with `interruption_min_words=1`.

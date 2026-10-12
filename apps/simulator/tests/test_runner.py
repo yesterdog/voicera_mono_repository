@@ -1,4 +1,5 @@
 """The run executor: one simulated call from connect to a JSON-ready result."""
+import asyncio
 import json
 from pathlib import Path
 
@@ -203,3 +204,74 @@ def test_the_priming_line_exists_for_every_language():
     from apps.simulator.presets import LANGUAGES, priming_line
     for lang in LANGUAGES:
         assert len(priming_line(lang)) > 5
+
+
+# ---- the call lasts until the reply has been heard, not just generated -------------------------
+
+def _last_audible_ms(doc):
+    """When the agent's audible audio last appears, from the waveform of the recording."""
+    wf = doc["waveform"]
+    last = max(i for i, v in enumerate(wf["bot"]) if v > 0)
+    return (last + 1) * wf["bin_ms"]
+
+
+def _reply_started_ms(doc):
+    return max(e["t_ms"] for e in doc["events"] if e["name"] == "bot_started_speaking")
+
+
+def test_a_reply_delivered_faster_than_real_time_is_recorded_to_its_end(tmp_path):
+    """Real TTS finishes generating long before the caller has heard it; ending the call at that
+    point cut the end of every long reply out of the recording and the live stream."""
+    result, _ = go(dict(speak_ms=6000, reply_ms=4000, burst_reply=True), tmp_path, reply_wait_s=2.5)
+    doc = result.doc
+    assert doc["status"] == "completed" and doc["verdict"]["status"] == "pass", doc["verdict"]
+    start = _reply_started_ms(doc)
+    assert _last_audible_ms(doc) >= start + 3800                   # all four seconds are in the recording
+    assert doc["metrics"]["duration_ms"] >= start + 3800           # and the call did not end before them
+
+
+def test_waiting_for_the_reply_to_be_heard_is_bounded(tmp_path):
+    result, _ = go(dict(speak_ms=6000, reply_ms=6000, burst_reply=True), tmp_path, reply_wait_s=2.5,
+                   playout_wait_s=1.0)
+    doc = result.doc
+    assert doc["metrics"]["duration_ms"] < _reply_started_ms(doc) + 3500
+
+
+def test_a_steered_call_also_records_the_reply_to_its_end(tmp_path):
+    from apps.simulator.tests.test_steering import interrupt_then_finish, steer
+    result, bot, ch, _ = steer(dict(speak_ms=6000, reply_ms=4000, burst_reply=True), tmp_path,
+                               interrupt_then_finish)
+    doc = result.doc
+    assert doc["verdict"]["status"] == "pass"
+    assert _last_audible_ms(doc) >= _reply_started_ms(doc) + 3800
+
+
+def test_a_backchannel_does_not_wait_for_the_agent_to_finish(tmp_path):
+    result, _ = go(dict(speak_ms=9000), tmp_path, preset="backchannel")
+    assert result.doc["metrics"]["duration_ms"] < 6000
+
+
+def test_ending_a_call_after_the_agent_finished_generating_still_records_what_it_said(tmp_path):
+    """The page says the agent is listening as soon as it has been generated, while it is still being
+    heard; ending the call then must not cut it off."""
+    from apps.simulator.tests.test_steering import steer
+
+    async def plan(ch, bot):
+        await asyncio.sleep(1.0)
+        ch.send({"type": "say", "text": "बताइए"})
+        await asyncio.sleep(2.5)                 # the 4 s answer has been generated, and is mostly unheard
+        ch.send({"type": "finish"})
+    result, bot, ch, _ = steer(dict(speak_ms=300, answer_ms=4000, burst_reply=True), tmp_path, plan)
+    doc = result.doc
+    assert doc["ended_reason"] == "finished"
+    assert _last_audible_ms(doc) >= _reply_started_ms(doc) + 3800
+
+
+def test_ending_a_call_while_the_agent_is_still_generating_hangs_up_at_once(tmp_path):
+    from apps.simulator.tests.test_steering import steer
+
+    async def plan(ch, bot):
+        await asyncio.sleep(0.4)
+        ch.send({"type": "finish"})
+    result, *_ = steer(dict(speak_ms=8000), tmp_path, plan)      # still talking in real time
+    assert result.doc["metrics"]["duration_ms"] < 2500

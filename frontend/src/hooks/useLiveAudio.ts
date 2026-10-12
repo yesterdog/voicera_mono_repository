@@ -5,6 +5,7 @@ import { openListenSocket } from "@/lib/api/simulator";
 import {
   chunkSeconds,
   decodePcm16,
+  drainSeconds,
   initialPlayback,
   parseControl,
   parseFrame,
@@ -14,7 +15,7 @@ import {
   type PlaybackState,
 } from "@/lib/live-audio";
 
-export type ListenState = "off" | "connecting" | "listening" | "ended" | "error";
+export type ListenState = "off" | "connecting" | "listening" | "finishing" | "ended" | "error";
 
 interface Graph {
   ctx: AudioContext;
@@ -35,8 +36,10 @@ export function useLiveAudio(runId: string) {
   const playbackRef = useRef<PlaybackState>(initialPlayback);
   const rateRef = useRef(0);
   const mutedRef = useRef(muted);
+  const drainTimerRef = useRef<number | undefined>(undefined);
 
   const teardown = useCallback(() => {
+    window.clearTimeout(drainTimerRef.current);
     const socket = socketRef.current;
     socketRef.current = null;
     if (socket) {
@@ -53,6 +56,24 @@ export function useLiveAudio(runId: string) {
   }, []);
 
   useEffect(() => teardown, [teardown]);
+
+  /** The call is over: stop receiving, but let the audio already queued finish playing. */
+  const finishPlaying = useCallback(() => {
+    const socket = socketRef.current;
+    const graph = graphRef.current;
+    if (!socket || !graph) return;
+    socketRef.current = null;
+    socket.onmessage = null;
+    socket.onclose = null;
+    socket.onerror = null;
+    socket.close();
+    const wait = drainSeconds(playbackRef.current, graph.ctx.currentTime);
+    setState("finishing");
+    drainTimerRef.current = window.setTimeout(() => {
+      teardown();
+      setState("ended");
+    }, (wait + 0.4) * 1000);
+  }, [teardown]);
 
   const play = useCallback((kind: AudioKind, pcm: Uint8Array) => {
     const graph = graphRef.current;
@@ -98,8 +119,7 @@ export function useLiveAudio(runId: string) {
             rateRef.current = control.sampleRate;
             setState("listening");
           } else if (control?.type === "end") {
-            teardown();
-            setState("ended");
+            finishPlaying();
           }
           return;
         }
@@ -120,10 +140,7 @@ export function useLiveAudio(runId: string) {
         }
       };
       socket.onclose = () => {
-        if (socketRef.current === socket) {
-          teardown();
-          setState((s) => (s === "listening" || s === "connecting" ? "ended" : s));
-        }
+        if (socketRef.current === socket) finishPlaying();
       };
       socket.onerror = () => {
         teardown();
@@ -135,7 +152,7 @@ export function useLiveAudio(runId: string) {
       setError(err instanceof Error ? err.message : "Could not start listening.");
       setState("error");
     }
-  }, [runId, play, teardown]);
+  }, [runId, play, teardown, finishPlaying]);
 
   const stop = useCallback(() => {
     teardown();

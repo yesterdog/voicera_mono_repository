@@ -177,6 +177,13 @@ Run from the repository root. The suite covers the codec (checked against the st
 
 A finished run's recording can be downloaded from its Timeline card (**Download**): the track currently selected (both sides, the agent or the caller) as a WAV named like `simulator-<agent>-<yyyymmdd-hhmmss UTC>-call.wav`. The file is the stored recording, served by `GET /runs/{run_id}/audio/{track}`.
 
+## What was said versus what was heard
+
+The agent's transcript is the text it *generated*, and speech is generated several times faster than it is spoken, so the transcript can be ahead of the audio. Two things follow:
+- A run does not end until the agent's reply has finished **playing** (up to 45 s after it was generated; `playout_wait_s`), so the recording and the live stream contain the whole reply. An assisted call ended by the person waits for the same thing unless the agent is still generating, in which case it hangs up at once. Before this was fixed, every long reply was cut out of the end of the recording as soon as the agent reported it had stopped.
+- Listening live keeps playing audio already received after the stream ends ("playing the rest of what was said").
+- When the agent is **interrupted**, the line is cut on purpose and what the caller heard is shorter than the text the agent generated; that is not a recording fault, and the transcript of an interrupted turn can include words that were never heard. The recording and the timeline show what was actually audible.
+
 ## Not covered yet
 
 - A judge for the agent's reply. The result says plainly that the reply is "not judged yet"; the page shows what the agent said so you can read it.

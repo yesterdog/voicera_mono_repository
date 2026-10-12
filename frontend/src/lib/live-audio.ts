@@ -51,6 +51,15 @@ export function planClear(state: PlaybackState): PlaybackState {
   return { ...state, agentEnd: 0 };
 }
 
+/**
+ * How long audio that is already queued will keep playing. The agent's speech arrives faster than
+ * it is spoken, so when the stream ends there can be many seconds still to play; closing the audio
+ * context at once would cut them off while the transcript shows them in full.
+ */
+export function drainSeconds(state: PlaybackState, nowS: number): number {
+  return Math.max(0, state.agentEnd - nowS, state.callerEnd - nowS);
+}
+
 export type Frame = { kind: AudioKind | "clear"; pcm: Uint8Array };
 
 const KINDS: Record<number, Frame["kind"]> = { 0: "agent", 1: "caller", 2: "clear" };
