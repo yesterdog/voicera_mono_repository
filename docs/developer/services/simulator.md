@@ -6,7 +6,7 @@ description: A testbot that calls an agent like a telephony provider and produce
 `apps/simulator` is a test client, not a container. It connects to the runtime's simulator WebSocket, plays the part of a telephony provider's media stream, talks to any agent, and records everything. Its purpose is to check call quality: does the agent stop when the caller interrupts, how long does it take, does it recover, and what did the call sound like.
 
 <Note>
-Status: the testbot, the runtime support, the API, the background job and the **Simulator page** (`/simulator` in the app) are built and tested. A call is described by a plan (see *The call plan*); barge-in and backchannel tests, stepping in by hand, listening live, call length and mixed languages are built. Not built yet: a judge for the agent's reply, follow-up questions, answer accuracy, noise, telemetry, the Mash and Switcher language features, and plan files.
+Status: the testbot, the runtime support, the API, the background job and the **Simulator page** (`/simulator` in the app) are built and tested. A call is described by a plan (see *The call plan*); barge-in and backchannel tests, stepping in by hand, listening live, call length and mixed languages are built. Follow-up questions are built (the caller asks more after the agent's answer and checks the agent answers it). Not built yet: a judge for the agent's reply, answer accuracy, noise, telemetry, the Mash and Switcher language features, and plan files.
 </Note>
 
 ## The Simulator page
@@ -64,7 +64,8 @@ A call is described by a **plan**, a small document. The New call page sends onl
   "call": { "language": "hi", "length_s": 300, "respond": true },
   "behaviours": {
     "barge_in":    { "on": true, "after_ms": 2500, "text": null },
-    "backchannel": { "on": true }
+    "backchannel": { "on": true },
+    "follow_up":   { "on": true, "questions": [] }
   }
 }
 ```
@@ -72,6 +73,16 @@ A call is described by a **plan**, a small document. The New call page sends onl
 An empty `behaviours` is a plain call (the caller still replies to the agent unless `call.respond` is `false`; the old scripted scenarios keep a silent caller, so their measurements are unchanged). Unknown keys and out-of-range values are refused with every problem listed, so a setting never silently does nothing. The run stores the resolved plan it ran with. The old scenarios (`preset` + `language`) are still accepted by the API and are converted to plans.
 
 A plan's own tests run in order (backchannel, then barge-in), once each, and end the call when they are done; if the agent's greeting is too short, the caller first asks it to say more. A line is prepared while the caller waits and is fired only while the agent can be heard, so the result measures the agent and not the caller's timing. Each test ends in a result (`pass`, `fail`, `warn`, `invalid`, `unverified` or `skipped`); the call's verdict is the worst.
+
+## Follow-up questions
+
+`follow_up` makes the caller ask something more after the agent's first real answer, and checks that the agent answers that too. It is **not** a timed test like barge-in: it lives in the conversation, so it needs `call.respond` (a plan with `follow_up` and `respond: false` is refused, and the live command is rejected with that reason).
+
+- **When.** The caller replies to the greeting as usual (that is not an answer). The first agent turn that ends on its own *after the caller has said something* is the answer; the caller then waits as long as a reply normally takes, checks the agent has stopped and been heard, and asks the question instead of its ordinary reply. Never over the agent, never after an interrupted turn.
+- **What.** `questions` is a list (at most 5, each 1 to 300 characters). They are asked in turn, one after each answer, each with its own result. Empty means one general question in the call's language ("can you explain that again in simple words?", `presets.followup_line`; the eight non-Hindi/Marathi lines are drafts for a native speaker to review). Questions may mix languages like any typed line.
+- **Result.** One per question, `test: "follow_up"`, with `question` and `index`. `pass`: the agent started speaking after the question (`checks`: `agent_replied`; `metrics.reply_latency_ms` is the wait from the end of the question). `fail` with `no_reply` (silence for `reply_wait_s`) or `hung_up` (the line closed first). `skipped` with `call_ended`: no answer was given before the call ended. **The answer's content is not judged** (that is the judge, not built); the page shows what the agent understood and said.
+- **Live.** `{"type":"follow_up","on":true,"questions":[...]}` starts a round (ticking again restarts it), `"on":false` drops the questions not yet asked, and switching replies off drops them too. The worker publishes `armed` (`behaviour: "follow_up"`, `on`, `questions`) when it starts and `on: false` when the last question has been asked, so the tick box clears itself.
+- **Plan-driven calls** end with `tests_complete` once every question has a result and nothing else is running.
 
 ## Stepping into a call
 

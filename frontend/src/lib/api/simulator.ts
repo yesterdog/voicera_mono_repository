@@ -128,6 +128,9 @@ export interface SimulatorResult {
   fire_ms: number | null;
   manual_overlap: boolean;
   metrics: SimulatorMetrics;
+  /** For a follow-up: what the caller asked, and its place among the questions of the call. */
+  question?: string;
+  index?: number;
 }
 
 export interface SimulatorRunList {
@@ -228,6 +231,7 @@ export type SimulatorCommand =
   | { type: "say"; text: string }
   | { type: "interrupt"; text?: string }
   | { type: "barge_in"; on: boolean; after_ms?: number; text?: string }
+  | { type: "follow_up"; on: boolean; questions?: string[] }
   | { type: "respond"; on: boolean }
   | { type: "extend"; seconds: number }
   | { type: "finish" };

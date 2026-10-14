@@ -12,7 +12,7 @@ export const EXTENSIONS = [
 const RUNNING_LOW_S = 30;
 
 /** Everything the caller can say: its own tests, or what a person typed. */
-export type CallerKind = "say" | "interrupt" | "barge_in" | "backchannel" | "priming" | "reply";
+export type CallerKind = "say" | "interrupt" | "barge_in" | "backchannel" | "priming" | "reply" | "follow_up";
 
 /** One test's outcome, as published the moment it is known. */
 export interface LiveResult {
@@ -21,6 +21,9 @@ export interface LiveResult {
   status: string;
   failure_reason: string | null;
   stop_latency_ms?: number | null;
+  /** For a follow-up: the question asked, and its place in the round. */
+  question?: string;
+  index?: number;
 }
 
 export type LiveWire =
@@ -37,7 +40,14 @@ export type LiveWire =
       languages?: string[];
     }
   | { type: "rejected"; reason: string }
-  | { type: "armed"; behaviour: string; on: boolean; after_ms?: number; text?: string | null }
+  | {
+      type: "armed";
+      behaviour: string;
+      on: boolean;
+      after_ms?: number;
+      text?: string | null;
+      questions?: string[];
+    }
   | { type: "result"; result: LiveResult }
   | { type: "notice"; text: string }
   | { type: "time"; remaining_s: number; limit_s: number }
@@ -72,6 +82,11 @@ export interface ArmedBargeIn {
   text: string | null;
 }
 
+/** The follow-up questions waiting to be asked; empty means one general question. */
+export interface ArmedFollowUp {
+  questions: string[];
+}
+
 export interface LiveState {
   lines: LiveLine[];
   agentSpeaking: boolean;
@@ -80,13 +95,13 @@ export interface LiveState {
   notice: string | null;
   time: CallTime | null;
   /** Behaviours the person has switched on during the call. */
-  armed: { barge_in: ArmedBargeIn | null; respond: boolean };
+  armed: { barge_in: ArmedBargeIn | null; respond: boolean; follow_up: ArmedFollowUp | null };
   results: LiveResult[];
 }
 
 export const emptyLive: LiveState = {
   lines: [], agentSpeaking: false, started: false, ended: null, notice: null, time: null,
-  armed: { barge_in: null, respond: true }, results: [],
+  armed: { barge_in: null, respond: true, follow_up: null }, results: [],
 };
 
 function byTime(lines: LiveLine[]): LiveLine[] {
@@ -142,6 +157,8 @@ export function applyLive(state: LiveState, events: LiveWire[], nowMs = 0): Live
             ...armed,
             barge_in: e.on ? { after_ms: e.after_ms ?? 0, text: e.text ?? null } : null,
           };
+        } else if (e.behaviour === "follow_up") {
+          armed = { ...armed, follow_up: e.on ? { questions: e.questions ?? [] } : null };
         }
         break;
       case "result":

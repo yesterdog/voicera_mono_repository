@@ -259,7 +259,8 @@ describe("tests and results", () => {
     expect(testLabel("barge_in")).toBe("Barge-in");
     expect(testLabel("backchannel")).toBe("Backchannel");
     expect(testLabel("manual_barge_in")).toBe("Your barge-in");
-    expect(testLabel("follow_up")).toBe("Follow up");
+    expect(testLabel("follow_up")).toBe("Follow-up questions");
+    expect(testLabel("something_new")).toBe("Something new");
   });
 
   it("lists the tests of a call, or calls it smooth when there are none", () => {
@@ -323,5 +324,43 @@ describe("transcriptFileName", () => {
     expect(transcriptFileName(run, "txt")).toBe("simulator-simulator-hindi-emi-20261012-152907-transcript.txt");
     expect(transcriptFileName(run, "csv")).toBe("simulator-simulator-hindi-emi-20261012-152907-transcript.csv");
     expect(transcriptFileName(run, "json")).toBe("simulator-simulator-hindi-emi-20261012-152907-transcript.json");
+  });
+});
+
+
+describe("follow-up results", () => {
+  const follow = { test: "follow_up", source: "auto", status: "pass", failure_reason: null as string | null };
+
+  it("says in a sentence whether the agent answered the question", () => {
+    expect(resultSummary(follow)).toBe("The agent answered the follow-up question.");
+    expect(resultSummary({ ...follow, status: "fail", failure_reason: "no_reply" })).toBe(
+      "The agent did not answer the follow-up question.",
+    );
+    expect(resultSummary({ ...follow, status: "fail", failure_reason: "hung_up" })).toBe(
+      "The agent hung up instead of answering the follow-up question.",
+    );
+    expect(resultSummary({ ...follow, status: "skipped", failure_reason: "call_ended" })).toBe(
+      "Skipped: the call ended before the agent had given an answer to follow up on.",
+    );
+  });
+
+  it("does not depend on whether a barge-in was replied to", () => {
+    expect(resultSummary(follow, false)).toBe("The agent answered the follow-up question.");
+  });
+
+  it("names the check that the agent answered", () => {
+    expect(checkLabel("agent_replied")).toBe("Agent answered the question");
+  });
+
+  it("labels the caller's question", () => {
+    expect(callerLineLabel({ kind: "follow_up" })).toBe("Caller · follow-up question");
+  });
+
+  it("counts follow-ups in the headline of a call", () => {
+    const base = { status: "completed", error: null };
+    expect(overallHeadline({ ...base, results: [follow, { ...follow }] })).toBe("Both tests passed.");
+    expect(
+      overallHeadline({ ...base, results: [follow, { ...follow, status: "fail", failure_reason: "no_reply" }] }),
+    ).toBe("1 of 2 tests passed. Follow-up questions failed.");
   });
 });

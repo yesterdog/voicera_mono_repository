@@ -122,6 +122,28 @@ _CONTINUE_LINES: Dict[str, str] = {   # "Okay, please go on." — a full sentenc
 }
 
 
+_FOLLOWUP_LINES: Dict[str, str] = {   # "Can you explain that again in simple words?" — about the agent's last answer
+    "hi": "क्या आप यह आसान शब्दों में फिर से समझा सकते हैं?",
+    "mr": "तुम्ही हे सोप्या शब्दांत पुन्हा समजावून सांगाल का?",
+    "en": "Can you explain that again in simple words?",
+    "bn": "আপনি কি এটা সহজ কথায় আবার বুঝিয়ে বলতে পারবেন?",
+    "ta": "இதை எளிய வார்த்தைகளில் மீண்டும் விளக்க முடியுமா?",
+    "te": "మీరు దీన్ని సులభమైన మాటల్లో మళ్లీ వివరించగలరా?",
+    "gu": "શું તમે આ સરળ શબ્દોમાં ફરીથી સમજાવી શકો?",
+    "kn": "ನೀವು ಇದನ್ನು ಸರಳ ಮಾತುಗಳಲ್ಲಿ ಮತ್ತೊಮ್ಮೆ ವಿವರಿಸಬಹುದೇ?",
+    "ml": "ഇത് ലളിതമായ വാക്കുകളിൽ ഒന്നുകൂടി വിശദീകരിക്കാമോ?",
+    "pa": "ਕੀ ਤੁਸੀਂ ਇਹ ਸੌਖੇ ਸ਼ਬਦਾਂ ਵਿੱਚ ਦੁਬਾਰਾ ਸਮਝਾ ਸਕਦੇ ਹੋ?",
+}
+
+
+def followup_line(language: str) -> str:
+    """The generic follow-up question, asked about whatever the agent has just said."""
+    line = _FOLLOWUP_LINES.get(language)
+    if not line:
+        raise UnknownLanguage(f"no follow-up line for language {language!r}")
+    return line
+
+
 def continue_line(language: str) -> str:
     line = _CONTINUE_LINES.get(language)
     if not line:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 from apps.simulator.channel import MAX_CALL_S, MIN_CALL_S
 
@@ -93,6 +93,7 @@ class SimulatorCommand(BaseModel):
     seconds: Optional[StrictInt] = None
     on: Optional[bool] = None
     after_ms: Optional[StrictInt] = None
+    questions: Optional[list[StrictStr]] = None
 
 
 class SimulatorLive(BaseModel):

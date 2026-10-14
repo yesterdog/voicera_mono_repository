@@ -54,6 +54,7 @@ const CHECK_LABELS: Record<string, string> = {
   content_addressed: "Agent's reply addressed what the caller said",
   not_interrupted: "Agent kept going through the acknowledgement",
   interruption_made: "The caller interrupted the agent",
+  agent_replied: "Agent answered the question",
 };
 
 export function checkLabel(name: string): string {
@@ -100,9 +101,18 @@ export interface ResultLike {
   stop_latency_ms?: number | null;
 }
 
+function followUpSummary(status: string, reason: string | null): string {
+  if (status === "pass") return "The agent answered the follow-up question.";
+  if (status === "skipped") return "Skipped: the call ended before the agent had given an answer to follow up on.";
+  if (reason === "hung_up") return "The agent hung up instead of answering the follow-up question.";
+  if (reason === "no_reply") return "The agent did not answer the follow-up question.";
+  return "The test finished without a clear result.";
+}
+
 /** One sentence for one test's result. */
 export function resultSummary(result: ResultLike, replyStarted?: boolean): string {
   const { status, failure_reason: reason } = result;
+  if (result.test === "follow_up") return followUpSummary(status, reason);
   if (status === "skipped") {
     return reason === "manually_steered"
       ? "Skipped: you stepped into the call before this test ran."
@@ -193,6 +203,7 @@ const TEST_LABELS: Record<string, string> = {
   barge_in: "Barge-in",
   backchannel: "Backchannel",
   manual_barge_in: "Your barge-in",
+  follow_up: "Follow-up questions",
 };
 
 export function testLabel(id: string): string {
@@ -217,6 +228,8 @@ export function callerLineLabel(line: { kind?: string; source?: string }): strin
       return "Caller · asked the agent for more";
     case "reply":
       return "Caller · replied";
+    case "follow_up":
+      return "Caller · follow-up question";
     case "interrupt":
       return "Caller · you, barging in";
     case "say":

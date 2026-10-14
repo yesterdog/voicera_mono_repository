@@ -6,17 +6,18 @@ describes a smooth call: the caller listens and never interrupts. Unknown keys a
 setting can never silently do nothing, and every problem is reported at once.
 """
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import languages
-from .channel import (DEFAULT_AFTER_MS, MAX_AFTER_MS, MAX_CALL_S, MAX_SAY_CHARS, MIN_AFTER_MS,
-                      MIN_CALL_S)
+from .channel import (DEFAULT_AFTER_MS, MAX_AFTER_MS, MAX_CALL_S, MAX_FOLLOW_UPS, MAX_SAY_CHARS,
+                      MIN_AFTER_MS, MIN_CALL_S, questions_problem)
 
 VERSION = 1
 DEFAULT_LENGTH_S = 300
 LENGTH_OPTIONS_S = [60, 120, 300, 600, 900, 1800]
 _TOP_KEYS = ("version", "call", "behaviours")
 _EXECUTION_ORDER = ("backchannel", "barge_in")    # the agent must still be talking for both
+_KNOWN = _EXECUTION_ORDER + ("follow_up",)
 
 
 class PlanError(ValueError):
@@ -39,16 +40,26 @@ class Backchannel:
 
 
 @dataclass(frozen=True)
+class FollowUp:
+    questions: Tuple[str, ...] = ()   # asked in turn, one after each answer; empty: one generic question
+
+
+@dataclass(frozen=True)
 class Plan:
     language: str
     length_s: int = DEFAULT_LENGTH_S
     respond: bool = True          # the caller replies after each agent turn; off, it only listens
     barge_in: Optional[BargeIn] = None
     backchannel: Optional[Backchannel] = None
+    follow_up: Optional[FollowUp] = None
+
+    def timed_tests(self) -> List[str]:
+        """The tests that fire at a moment of the agent's speech, in the order they run."""
+        return [name for name in _EXECUTION_ORDER if getattr(self, name) is not None]
 
     def enabled_tests(self) -> List[str]:
-        """The tests this plan runs, in the order they run."""
-        return [name for name in _EXECUTION_ORDER if getattr(self, name) is not None]
+        """Every test this plan runs. Follow-up questions are asked in the conversation, after the timed tests."""
+        return self.timed_tests() + (["follow_up"] if self.follow_up is not None else [])
 
     def to_dict(self) -> Dict[str, Any]:
         behaviours: Dict[str, Any] = {}
@@ -57,6 +68,8 @@ class Plan:
         if self.barge_in is not None:
             behaviours["barge_in"] = {"on": True, "after_ms": self.barge_in.after_ms,
                                       "text": self.barge_in.text}
+        if self.follow_up is not None:
+            behaviours["follow_up"] = {"on": True, "questions": list(self.follow_up.questions)}
         return {"version": VERSION,
                 "call": {"language": self.language, "length_s": self.length_s, "respond": self.respond},
                 "behaviours": behaviours}
@@ -107,6 +120,16 @@ def _parse_barge_in(block: Dict[str, Any], problems: List[str]) -> BargeIn:
                    text=text if isinstance(text, str) else None)
 
 
+def _parse_follow_up(block: Dict[str, Any], problems: List[str]) -> FollowUp:
+    problems += _unknown("behaviours.follow_up", block, ("on", "questions"))
+    questions = block.get("questions", [])
+    problem = questions_problem(questions)
+    if problem:
+        problems.append(f"behaviours.follow_up.questions: {problem}")
+        return FollowUp()
+    return FollowUp(questions=tuple(q.strip() for q in questions))
+
+
 def parse_plan(data: Any) -> Plan:
     """Validate ``data`` and return the plan; raises :class:`PlanError` listing every problem."""
     if not isinstance(data, dict):
@@ -120,10 +143,10 @@ def parse_plan(data: Any) -> Plan:
         problems.append("behaviours: must be an object")
         raw_behaviours = {}
 
-    barge_in = backchannel = None
+    barge_in = backchannel = follow_up = None
     for name, block in raw_behaviours.items():
-        if name not in _EXECUTION_ORDER:
-            problems.append(f"behaviours.{name}: not available (known: {', '.join(sorted(_EXECUTION_ORDER))})")
+        if name not in _KNOWN:
+            problems.append(f"behaviours.{name}: not available (known: {', '.join(sorted(_KNOWN))})")
             continue
         if not isinstance(block, dict):
             problems.append(f"behaviours.{name}: must be an object such as {{\"on\": true}}")
@@ -135,13 +158,19 @@ def parse_plan(data: Any) -> Plan:
         if name == "barge_in":
             parsed = _parse_barge_in(block, problems)
             barge_in = parsed if on else None
+        elif name == "follow_up":
+            parsed_follow = _parse_follow_up(block, problems)
+            follow_up = parsed_follow if on else None
         else:
             problems += _unknown("behaviours.backchannel", block, ("on",))
             backchannel = Backchannel() if on else None
+    if follow_up is not None and call is not None and call["respond"] is False:
+        problems.append("behaviours.follow_up: needs the caller to reply to the agent (call.respond), "
+                        "because a follow-up question follows an answer")
     if problems or call is None:
         raise PlanError(problems)
     return Plan(language=call["language"], length_s=call["length_s"], respond=call["respond"],
-                barge_in=barge_in, backchannel=backchannel)
+                barge_in=barge_in, backchannel=backchannel, follow_up=follow_up)
 
 
 def plan_for_preset(preset_id: str, language: str, max_duration_s: Optional[int] = None) -> Plan:
@@ -182,6 +211,20 @@ def catalogue() -> Dict[str, Any]:
                     {"key": "text", "label": "What the caller says (optional)", "type": "text",
                      "default": None, "optional": True, "max_length": MAX_SAY_CHARS,
                      "help": "Leave empty to use a short question in the caller's language."},
+                ],
+            },
+            {
+                "id": "follow_up",
+                "live": True,
+                "label": "Follow-up questions",
+                "description": "After the agent's first answer the caller asks something more, and the agent "
+                               "should answer that too. Needs the caller to reply to the agent.",
+                "settings": [
+                    {"key": "questions", "label": "What the caller asks (optional, one per line)",
+                     "type": "lines", "default": [], "optional": True, "max_items": MAX_FOLLOW_UPS,
+                     "max_length": MAX_SAY_CHARS,
+                     "help": "Asked in turn, one after each answer. Leave empty for one general question, "
+                             "such as asking the agent to explain its answer again."},
                 ],
             },
             {

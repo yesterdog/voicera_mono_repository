@@ -105,3 +105,16 @@ def test_every_language_has_a_continue_line_that_is_a_sentence_in_its_own_script
     line = presets.continue_line(code)
     assert len(line.split()) >= 3, "a reply of one word is not treated as a turn by the agent"
     assert {L.script_of(ch) for ch in line if L.script_of(ch)} == {L.get(code).script}
+
+
+@pytest.mark.parametrize("code", EXPECTED)
+def test_every_language_has_a_follow_up_line_that_is_a_sentence_in_its_own_script(code):
+    line = presets.followup_line(code)
+    assert len(line.split()) >= 3, "a reply of one word is not treated as a turn by the agent"
+    assert {L.script_of(ch) for ch in line if L.script_of(ch)} == {L.get(code).script}
+    assert line not in (presets.priming_line(code), presets.continue_line(code))
+
+
+def test_a_follow_up_line_for_an_unknown_language_is_refused():
+    with pytest.raises(L.UnknownLanguage):
+        presets.followup_line("xx")

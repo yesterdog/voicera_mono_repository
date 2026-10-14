@@ -67,7 +67,7 @@ def resolve_plan(req: RunRequest) -> Plan:
 
 def _first_line(plan: Plan) -> str:
     """The line the caller is expected to speak first, for the result's ``caller`` block."""
-    tests = plan.enabled_tests()
+    tests = plan.timed_tests()
     if tests and tests[0] == "backchannel":
         return presets.acknowledgement_line(plan.language)
     return (plan.barge_in.text if plan.barge_in and plan.barge_in.text else

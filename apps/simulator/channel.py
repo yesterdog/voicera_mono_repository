@@ -6,7 +6,8 @@ in-memory queue.
 
 Commands (dicts): ``{"type": "say", "text": ...}``, ``{"type": "interrupt"}`` (optionally ``"text"``),
 ``{"type": "barge_in", "on": bool, "after_ms": N, "text": ...}`` (switch the automatic barge-in
-on or off), ``{"type": "extend", "seconds": N}`` (add time to the call), ``{"type": "finish"}``.
+on or off), ``{"type": "follow_up", "on": bool, "questions": [...]}`` (switch the follow-up questions on or off),
+``{"type": "extend", "seconds": N}`` (add time to the call), ``{"type": "finish"}``.
 Anything else is rejected, never fatal.
 """
 from typing import Any, Dict, Optional, Protocol
@@ -19,6 +20,7 @@ MAX_EXTEND_S = 600
 MIN_AFTER_MS = 500      # barge-in: how long the agent must have spoken before the caller interrupts
 MAX_AFTER_MS = 60000
 DEFAULT_AFTER_MS = 2500
+MAX_FOLLOW_UPS = 5      # follow-up questions in one call
 
 
 class CommandChannel(Protocol):
@@ -31,6 +33,18 @@ class CommandChannel(Protocol):
     # Optional: ``async def publish_audio(self, kind: str, pcm: bytes) -> None`` makes the call
     # audible live. ``kind`` is "agent" or "caller" (PCM16 mono at the call's rate), or "clear"
     # (empty: the agent's queued speech was cut). A channel without it is simply not listenable.
+
+
+def questions_problem(questions: Any) -> Optional[str]:
+    """None if ``questions`` is a usable list of follow-up questions (it may be empty), else why not."""
+    if not isinstance(questions, (list, tuple)):
+        return "The questions must be a list."
+    if len(questions) > MAX_FOLLOW_UPS:
+        return f"Ask at most {MAX_FOLLOW_UPS} follow-up questions."
+    for question in questions:
+        if not isinstance(question, str) or not question.strip() or len(question.strip()) > MAX_SAY_CHARS:
+            return f"Each question must be 1 to {MAX_SAY_CHARS} characters."
+    return None
 
 
 def validate_command(command: Any) -> Optional[str]:
@@ -62,6 +76,11 @@ def validate_command(command: Any) -> Optional[str]:
                                  or len(text.strip()) > MAX_SAY_CHARS):
             return f"The interruption must be 1 to {MAX_SAY_CHARS} characters, or left out."
         return None
+    if kind == "follow_up":      # ask the agent follow-up questions after its answers
+        on = command.get("on")
+        if not isinstance(on, bool):
+            return "Say whether the follow-up questions are on or off."
+        return questions_problem(command["questions"]) if on and "questions" in command else None
     if kind == "extend":
         seconds = command.get("seconds")
         if isinstance(seconds, bool) or not isinstance(seconds, int):
@@ -76,4 +95,4 @@ def validate_command(command: Any) -> Optional[str]:
         if len(text.strip()) > MAX_SAY_CHARS:
             return f"The line is too long: at most {MAX_SAY_CHARS} characters."
         return None
-    return f"Unknown command {kind!r}; expected say, interrupt, barge_in, respond, extend or finish."
+    return f"Unknown command {kind!r}; expected say, interrupt, barge_in, follow_up, respond, extend or finish."

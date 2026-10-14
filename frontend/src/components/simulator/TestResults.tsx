@@ -59,6 +59,7 @@ export function TestResults({ results, legacyVerdict, replyStarted }: Props) {
               <VerdictBadge status="completed" verdict={r.status} />
               {r.source === "human" ? <span className="text-[11px] text-v-faint">made by you</span> : null}
             </div>
+            {r.question ? <p className="text-xs text-v-body">Asked: “{r.question}”</p> : null}
             <p className="text-xs font-light text-v-muted">{resultSummary(r, replyStarted)}</p>
             {r.manual_overlap ? (
               <p className="text-xs text-v-warning-deep">

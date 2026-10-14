@@ -28,7 +28,7 @@ describe("applyLive", () => {
   it("starts empty", () => {
     expect(emptyLive).toEqual({
       lines: [], agentSpeaking: false, started: false, ended: null, notice: null, time: null,
-      armed: { barge_in: null, respond: true }, results: [],
+      armed: { barge_in: null, respond: true, follow_up: null }, results: [],
     });
   });
 
@@ -229,5 +229,36 @@ describe("the caller replying to the agent", () => {
     let s = applyLive(emptyLive, [{ type: "armed", behaviour: "barge_in", on: true, after_ms: 2500, text: null }]);
     s = applyLive(s, [{ type: "armed", behaviour: "respond", on: false }]);
     expect(s.armed.barge_in).toEqual({ after_ms: 2500, text: null });
+  });
+});
+
+
+describe("follow-up questions switched on during the call", () => {
+  it("knows the questions that are waiting, and when they are switched off", () => {
+    let s = applyLive(emptyLive, [{ type: "armed", behaviour: "follow_up", on: true, questions: ["फ़ीस?", "कब?"] }]);
+    expect(s.armed.follow_up).toEqual({ questions: ["फ़ीस?", "कब?"] });
+    s = applyLive(s, [{ type: "armed", behaviour: "follow_up", on: true, questions: [] }]);
+    expect(s.armed.follow_up).toEqual({ questions: [] });          // on, with the general question
+    s = applyLive(s, [{ type: "armed", behaviour: "follow_up", on: false }]);
+    expect(s.armed.follow_up).toBeNull();
+  });
+
+  it("leaves the other behaviours alone", () => {
+    let s = applyLive(emptyLive, [{ type: "armed", behaviour: "barge_in", on: true, after_ms: 2500, text: null }]);
+    s = applyLive(s, [{ type: "armed", behaviour: "follow_up", on: true, questions: [] }]);
+    expect(s.armed.barge_in).toEqual({ after_ms: 2500, text: null });
+    expect(s.armed.respond).toBe(true);
+  });
+
+  it("shows the question the caller asked as a caller line of its own kind", () => {
+    const s = applyLive(emptyLive, [
+      { type: "injected", kind: "follow_up", text: "फ़ीस?", t_ms: 900, agent_speaking: false, source: "auto" },
+    ]);
+    expect(s.lines[0]).toMatchObject({ speaker: "caller", kind: "follow_up", text: "फ़ीस?" });
+  });
+
+  it("keeps which question a result is about", () => {
+    const result = { test: "follow_up", source: "auto" as const, status: "pass", failure_reason: null, question: "फ़ीस?", index: 0 };
+    expect(applyLive(emptyLive, [{ type: "result", result }]).results[0]).toMatchObject({ question: "फ़ीस?", index: 0 });
   });
 });

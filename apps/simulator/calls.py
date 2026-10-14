@@ -10,9 +10,11 @@ overall verdict is the worst result. The reply's content is not judged here.
 """
 import asyncio
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-from . import presets
+from websockets.exceptions import ConnectionClosed
+
+from . import audio, presets
 from .channel import MAX_CALL_S, CommandChannel, validate_command
 from .live import LivePump
 from .mixed_speech import speak_mixed
@@ -59,6 +61,10 @@ def _skipped(test: str, reason: str) -> Dict[str, Any]:
             "fire_ms": None, "manual_overlap": False, "metrics": {}}
 
 
+FOLLOW_UP_NOT_ANSWERED = {"no_reply": "The agent did not answer the follow-up question.",
+                          "hung_up": "The agent hung up instead of answering the follow-up question."}
+
+
 class Call:
     def __init__(self, req, plan: Plan, synth, s: Session, doc: Dict[str, Any],
                  channel: Optional[CommandChannel], pump: Optional[LivePump]) -> None:
@@ -73,11 +79,17 @@ class Call:
         self.live_task: Optional["asyncio.Task"] = None
         self.responding = plan.respond                       # the caller replies after each agent turn
         self.responder_task: Optional["asyncio.Task"] = None
-        self.pending: List["asyncio.Task"] = []              # measurements of a person's own barge-ins
+        self.pending: List["asyncio.Task"] = []              # measurements of a person's own barge-ins and follow-ups
+        # Follow-up questions still to ask, in order (None: the generic question in the call's language).
+        self.follow_ups: List[Optional[str]] = []
+        self.follow_asked = 0                                # how many this round have been asked
+        self.asking: Optional[Tuple[str, int]] = None        # the follow-up being spoken right now
         self.stopping = False
         self.failed = False
         self.lock = asyncio.Lock()    # the caller never talks over itself
         self.results: List[Dict[str, Any]] = []
+        if plan.follow_up is not None:
+            self._queue_follow_ups(list(plan.follow_up.questions))
 
     # ---- shared helpers ------------------------------------------------------------------
 
@@ -254,7 +266,7 @@ class Call:
 
     async def run_auto(self) -> None:
         """The plan's own tests, one after another, each once."""
-        tests = self.plan.enabled_tests()
+        tests = self.plan.timed_tests()
         for index, test in enumerate(tests):
             if self.stopping:
                 await self._skip(tests[index:])
@@ -311,15 +323,22 @@ class Call:
 
     # ---- replying to the agent, so the call goes on ---------------------------------------
 
-    def _agent_turn_ended_by_itself(self, stopped_at: float) -> bool:
-        """Whether the agent finished its turn on its own, as opposed to being cut off or answering the
-        caller (the agent replies to the caller itself; the caller must not talk over that)."""
+    def _agent_turn(self, stopped_at: float) -> "tuple[float, bool]":
+        """When the agent's turn that stopped at ``stopped_at`` began, and whether it ended on its own, as
+        opposed to being cut off or answering the caller (the agent replies to the caller itself; the
+        caller must not talk over that)."""
         s = self.s
         starts = [e.t_ms for e in s.events.find("bot_started_speaking", source="bot") if e.t_ms <= stopped_at]
         began = starts[-1] if starts else 0.0
         if any(began <= inj["t_ms"] <= stopped_at for inj in self.doc["injections"]):
-            return False
-        return not any(began <= e.t_ms <= stopped_at + 300 for e in s.events.find("clear_received", source="bot"))
+            return began, False
+        return began, not any(began <= e.t_ms <= stopped_at + 300
+                              for e in s.events.find("clear_received", source="bot"))
+
+    def _is_answer(self, began: float) -> bool:
+        """Whether an agent turn that began at ``began`` answers the caller, not just greets: the caller had
+        already said something."""
+        return any(inj["t_ms"] <= began for inj in self.doc["injections"])
 
     def _heard_all(self) -> bool:
         end = self.s.playout.last_audible_end_ms()
@@ -341,11 +360,16 @@ class Call:
                 continue
             ended = stops()[handled:]
             handled += len(ended)
-            if not self._agent_turn_ended_by_itself(ended[-1].t_ms):
+            began, by_itself = self._agent_turn(ended[-1].t_ms)
+            if not by_itself:
                 continue
             await asyncio.sleep(req.reply_delay_s)           # a person takes a moment before answering
             if not self.responding or self.stopping or not self._heard_all():
                 continue                                     # the agent carried on, or the call is ending
+            if self.follow_ups and self._is_answer(began):
+                if not await self._ask_follow_up():
+                    return
+                continue
             line = (presets.priming_line if n % 2 == 0 else presets.continue_line)(self.language)
             try:
                 fired = await self.speak(line, "reply", "auto")
@@ -361,6 +385,91 @@ class Call:
         await self._publish({"type": "armed", "behaviour": "respond", "on": on})
         if on and (self.responder_task is None or self.responder_task.done()):
             self.responder_task = asyncio.create_task(self.run_responder())
+
+    # ---- follow-up questions ---------------------------------------------------------------
+
+    def _queue_follow_ups(self, questions: List[str]) -> None:
+        """Start a round of follow-up questions; none given means one general question."""
+        self.follow_ups = list(questions) or [None]
+        self.follow_asked = 0
+
+    async def _publish_follow_up_state(self, on: bool, questions: Optional[List[str]] = None) -> None:
+        await self._publish({"type": "armed", "behaviour": "follow_up", "on": on,
+                             **({"questions": questions or []} if on else {})})
+
+    async def _set_follow_ups(self, on: bool, questions: Optional[List[str]] = None) -> None:
+        if on:
+            self._queue_follow_ups([q.strip() for q in questions or []])
+        else:
+            self.follow_ups = []
+        await self._publish_follow_up_state(on, [q.strip() for q in questions or []])
+
+    async def _ask_follow_up(self) -> bool:
+        """Ask the next follow-up question and measure whether the agent answers it. False: the responder
+        cannot go on (the caller's voice failed, or the agent hung up)."""
+        question = self.follow_ups[0] or presets.followup_line(self.language)
+        index = self.follow_asked
+        try:
+            prepared = await self.prepare(question)
+            self.asking = (question, index)      # if the call ends while this is spoken, run_call knows why
+            fired = await self.send(prepared, question, "follow_up", "auto")
+        except SpeechFailed as exc:
+            self.asking = None
+            await self._publish({"type": "notice", "text": str(exc)})
+            await self._set_responding(False)
+            return False
+        except (ConnectionError, ConnectionClosed):
+            self.asking = None
+            await self.add_result(self._follow_up_result(question, index, None, None, "hung_up"))
+            await self._consume_follow_up()
+            return False
+        self.asking = None
+        await self._consume_follow_up()
+        self._note_fire(fired)
+        self.pending.append(asyncio.create_task(self._observe_follow_up(fired, question, index)))
+        return True
+
+    async def _consume_follow_up(self) -> None:
+        """A question has been asked; when it was the last, tell the page the round is over."""
+        if self.follow_ups:
+            self.follow_ups.pop(0)
+        self.follow_asked += 1
+        if not self.follow_ups:
+            await self._publish_follow_up_state(False)
+
+    def _follow_up_result(self, question: str, index: int, fired: Optional[Fired], reply,
+                          reason: Optional[str]) -> Dict[str, Any]:
+        s = self.s
+        replied = reply is not None
+        until = s.now_ms()
+        result = {
+            "test": "follow_up", "source": "auto", "status": "pass" if replied else "fail",
+            "verified": replied, "failure_reason": reason, "stop_latency_ms": None, "signal_latency_ms": None,
+            "checks": [{"name": "agent_replied", "passed": replied,
+                        "detail": (f"The agent started answering at {reply.t_ms:.0f} ms." if replied
+                                   else FOLLOW_UP_NOT_ANSWERED[reason])}],
+            "fire_ms": r(fired.fire) if fired else None, "manual_overlap": False,
+            "question": question, "index": index,
+            "metrics": {
+                "stop_latency_ms": None, "signal_latency_ms": None, "interrupted": False,
+                "reply_started": replied,
+                "reply_latency_ms": r(max(0.0, reply.t_ms - fired.end)) if replied and fired else None,
+                "caller_utterance_ms": r(audio.pcm_ms(fired.pcm, s.sr)) if fired else None,
+                "agent_speech_before_ms": r(fired.speech_before) if fired else None,
+                "duration_ms": r(until),
+            },
+        }
+        if fired is not None:
+            self._mark_overlap(result, fired.fire, until)
+        return result
+
+    async def _observe_follow_up(self, fired: Fired, question: str, index: int) -> None:
+        reply = await await_reply(self.s, fired.fire, self.req.reply_wait_s)
+        reason = None if reply is not None else ("hung_up" if self.s.close_info is not None else "no_reply")
+        await self.add_result(self._follow_up_result(question, index, fired, reply, reason))
+
+    def _follow_ups_settled(self) -> bool:
+        return not self.follow_ups and all(task.done() for task in self.pending)
 
     # ---- a person steps in ---------------------------------------------------------------
 
@@ -386,6 +495,16 @@ class Call:
             return None
         if kind == "respond":
             await self._set_responding(command["on"])
+            if not command["on"] and self.follow_ups:      # a follow-up follows an answer the caller asked for
+                await self._set_follow_ups(False)
+            return None
+        if kind == "follow_up":
+            if command["on"] and not self.responding:
+                await self._publish({"type": "rejected", "reason":
+                                     "Follow-up questions need the caller to reply to the agent. "
+                                     "Switch on \"Reply to the agent\" first."})
+                return None
+            await self._set_follow_ups(command["on"], command.get("questions"))
             return None
         if kind == "barge_in":
             if command["on"]:
@@ -424,7 +543,9 @@ class Call:
             auto_done = auto is None or auto.done()
             if self.failed:
                 return "failed"
-            if auto is not None and auto_done and not self.human_seen and self.barge_armed is None:
+            testing = auto is not None or self.plan.follow_up is not None
+            if testing and auto_done and self._follow_ups_settled() and not self.human_seen \
+                    and self.barge_armed is None:
                 return "tests_complete"
             if self.s.close_info is not None and auto_done:
                 return "hung_up"
@@ -449,9 +570,11 @@ async def run_call(req, plan: Plan, synth, s: Session, doc: Dict[str, Any],
                    channel: Optional[CommandChannel], pump: Optional[LivePump]) -> None:
     call = Call(req, plan, synth, s, doc, channel, pump)
     await call._publish({"type": "armed", "behaviour": "respond", "on": plan.respond})
+    if plan.follow_up is not None:
+        await call._publish_follow_up_state(True, list(plan.follow_up.questions))
     if plan.respond:
         call.responder_task = asyncio.create_task(call.run_responder())
-    auto = asyncio.create_task(call.run_auto()) if plan.enabled_tests() else None
+    auto = asyncio.create_task(call.run_auto()) if plan.timed_tests() else None
     try:
         reason = await call.command_loop(auto)
     finally:
@@ -476,6 +599,15 @@ async def run_call(req, plan: Plan, synth, s: Session, doc: Dict[str, Any],
         doc["ended_reason"] = "failed"
         return
     doc["ended_reason"] = reason
+    if call.asking is not None and reason == "hung_up":      # the agent hung up while the question was spoken
+        question, index = call.asking
+        await call.add_result(call._follow_up_result(question, index, None, None, "hung_up"))
+        await call._consume_follow_up()
+        call.asking = None
+    for index, question in enumerate(call.follow_ups, start=call.follow_asked):     # never reached an answer
+        await call.add_result({**_skipped("follow_up", "call_ended"), "index": index,
+                               "question": question or presets.followup_line(call.language)})
+    call.follow_ups = []
 
     if reason in ("finished", "idle") and s.bot_speech_ms() == 0:
         await await_playout_end(s, req.playout_wait_s)       # generated, but not yet heard

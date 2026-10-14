@@ -18,7 +18,8 @@ class FakeBot:
                  send_clear=True, send_events=True, reply_ms=300,
                  wire="mulaw", sample_rate=None, handshake=True, announce=None,
                  pause_ms=0, phrase_ms=0, close_after_handshake=None, extra_events=(),
-                 transcript_after_audio=False, answer_ms=0, burst_reply=False, repeat_answers=False):
+                 transcript_after_audio=False, answer_ms=0, burst_reply=False, repeat_answers=False,
+                 hang_up_at_answer=0):
         self.speak_ms, self.interruptible = speak_ms, interruptible
         self.min_interrupt_ms, self.send_clear = min_interrupt_ms, send_clear
         self.send_events, self.reply_ms = send_events, reply_ms
@@ -31,6 +32,8 @@ class FakeBot:
         self.transcript_after_audio = transcript_after_audio  # real turns report text when they end
         self.repeat_answers = repeat_answers   # answer every caller turn, not only the first
         self.burst_reply = burst_reply  # the reply is delivered faster than real time, as real TTS is
+        self.hang_up_at_answer = hang_up_at_answer   # if >0: hang up instead of giving this answer (1 = the first)
+        self.answers = 0              # answers given (or refused by hanging up) so far
         self.answer_ms = answer_ms    # if >0: a caller who speaks after the greeting ended gets a long answer
         self.extra_events = list(extra_events)  # raw bot_event payloads sent after the handshake
         self.received_ms = 0.0        # non-silent caller audio only
@@ -126,6 +129,10 @@ class FakeBot:
                 if not loud:
                     run_counts = True
                 if (self.answer_ms and speaker.done() and not self._answered and loud > 0):
+                    self.answers += 1
+                    if self.hang_up_at_answer and self.answers == self.hang_up_at_answer:
+                        await ws.close()
+                        break
                     self._answered = True
                     run_counts = False       # the rest of this utterance is what the answer is for
                     speaker = asyncio.create_task(self._answer(ws))

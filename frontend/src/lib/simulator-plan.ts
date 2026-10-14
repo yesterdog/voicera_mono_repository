@@ -3,12 +3,15 @@
 export interface CatalogueField {
   key: string;
   label: string;
-  type: "milliseconds" | "text";
-  default: number | string | null;
+  /** ``lines``: several short texts, typed one per line. */
+  type: "milliseconds" | "text" | "lines";
+  default: number | string | string[] | null;
   min?: number;
   max?: number;
   optional?: boolean;
   max_length?: number;
+  /** For ``lines``: how many lines at most. */
+  max_items?: number;
   help?: string;
 }
 
@@ -50,7 +53,13 @@ export interface WirePlan {
 
 function initial(field: CatalogueField): string {
   if (field.default === null || field.default === undefined) return "";
+  if (Array.isArray(field.default)) return field.default.join("\n");
   return field.type === "milliseconds" ? String(Number(field.default) / 1000) : String(field.default);
+}
+
+/** The non-empty, trimmed lines of a text box. */
+function linesOf(text: string): string[] {
+  return text.split("\n").map((line) => line.trim()).filter((line) => line !== "");
 }
 
 /** A smooth call: nothing ticked, every setting at its default. */
@@ -96,6 +105,13 @@ export function draftProblems(draft: PlanDraft, catalogue: Catalogue): Record<st
         if (seconds === null || seconds < low || seconds > high) {
           problems[where] = `Enter a time from ${low} to ${high} seconds.`;
         }
+      } else if (field.type === "lines") {
+        const lines = linesOf(value);
+        if (field.max_items !== undefined && lines.length > field.max_items) {
+          problems[where] = `Ask at most ${field.max_items}: put one per line.`;
+        } else if (field.max_length !== undefined && lines.some((line) => line.length > field.max_length!)) {
+          problems[where] = `Keep each one to ${field.max_length} characters or fewer.`;
+        }
       } else if (field.max_length !== undefined && value.trim().length > field.max_length) {
         problems[where] = `Keep it to ${field.max_length} characters or fewer.`;
       }
@@ -116,6 +132,9 @@ export function draftToPlan(draft: PlanDraft, catalogue: Catalogue): WirePlan {
       if (field.type === "milliseconds") {
         const seconds = parseSeconds(value);
         if (seconds !== null) block[field.key] = Math.round(seconds * 1000);
+      } else if (field.type === "lines") {
+        const lines = linesOf(value);
+        if (lines.length > 0) block[field.key] = lines;
       } else if (value.trim() !== "") {
         block[field.key] = value.trim();
       }
@@ -152,17 +171,18 @@ export function liveBehaviours(catalogue: Catalogue): CatalogueTest[] {
 }
 
 export interface ArmCommand {
-  type: "barge_in";
+  type: "barge_in" | "follow_up";
   on: boolean;
   after_ms?: number;
   text?: string;
+  questions?: string[];
 }
 
 /** The command that switches a live behaviour on (with the settings shown) or off. */
 export function armCommand(draft: PlanDraft, catalogue: Catalogue, id: string, on: boolean): ArmCommand {
   const test = liveBehaviours(catalogue).find((t) => t.id === id);
   if (!test) throw new Error(`${id} cannot be switched on during a call`);
-  const command: ArmCommand = { type: "barge_in", on };
+  const command: ArmCommand = { type: id as ArmCommand["type"], on };
   if (!on) return command;
   const values = draft.tests[id]?.values ?? {};
   for (const field of test.settings) {
@@ -170,6 +190,9 @@ export function armCommand(draft: PlanDraft, catalogue: Catalogue, id: string, o
     if (field.type === "milliseconds") {
       const seconds = parseSeconds(value);
       if (seconds !== null) command.after_ms = Math.round(seconds * 1000);
+    } else if (field.type === "lines") {
+      const lines = linesOf(value);
+      if (lines.length > 0) command.questions = lines;
     } else if (value.trim() !== "") {
       command.text = value.trim();
     }

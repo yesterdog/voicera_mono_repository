@@ -28,6 +28,17 @@ const catalogue: Catalogue = {
         { key: "text", label: "Words", type: "text", default: null, optional: true, max_length: 300 },
       ],
     },
+    {
+      id: "follow_up",
+      live: true,
+      label: "Follow-up questions",
+      description: "The caller asks more after an answer.",
+      settings: [
+        {
+          key: "questions", label: "Questions", type: "lines", default: [], optional: true, max_items: 5, max_length: 300,
+        },
+      ],
+    },
     { id: "backchannel", live: false, label: "Backchannel", description: "A short yes.", settings: [] },
   ],
 };
@@ -138,7 +149,7 @@ describe("planForRun", () => {
 
 describe("behaviours switched on during a call", () => {
   it("offers only the behaviours that can be switched on during a call", () => {
-    expect(liveBehaviours(catalogue).map((t) => t.id)).toEqual(["barge_in"]);
+    expect(liveBehaviours(catalogue).map((t) => t.id)).toEqual(["barge_in", "follow_up"]);
   });
 
   it("builds the command that switches a behaviour on, with the settings shown", () => {
@@ -164,5 +175,40 @@ describe("behaviours switched on during a call", () => {
 
   it("refuses to build a command for something that is not a live behaviour", () => {
     expect(() => armCommand(emptyDraft(catalogue, "hi"), catalogue, "backchannel", true)).toThrow();
+  });
+});
+
+
+describe("follow-up questions", () => {
+  const ticked = (text: string) => setValue(setTestOn(emptyDraft(catalogue, "hi"), "follow_up", true), "follow_up", "questions", text);
+
+  it("starts with no questions, which means one general question", () => {
+    expect(emptyDraft(catalogue, "hi").tests.follow_up).toEqual({ on: false, values: { questions: "" } });
+    expect(draftToPlan(ticked(""), catalogue).behaviours).toEqual({ follow_up: { on: true } });
+  });
+
+  it("sends the questions typed one per line, trimmed, without the empty lines", () => {
+    expect(draftToPlan(ticked("  फ़ीस कितनी है?  \n\n कब तक?\n"), catalogue).behaviours).toEqual({
+      follow_up: { on: true, questions: ["फ़ीस कितनी है?", "कब तक?"] },
+    });
+  });
+
+  it("says when there are too many questions or one is too long", () => {
+    expect(draftProblems(ticked("1\n2\n3\n4\n5"), catalogue)).toEqual({});
+    expect(draftProblems(ticked("1\n2\n3\n4\n5\n6"), catalogue)["follow_up.questions"]).toMatch(/5/);
+    expect(draftProblems(ticked("x".repeat(301)), catalogue)["follow_up.questions"]).toMatch(/300/);
+  });
+
+  it("does not check the questions of a test that is not ticked", () => {
+    const d = setValue(emptyDraft(catalogue, "hi"), "follow_up", "questions", "1\n2\n3\n4\n5\n6");
+    expect(draftProblems(d, catalogue)).toEqual({});
+  });
+
+  it("builds the command that switches the questions on or off during a call", () => {
+    expect(armCommand(ticked("फ़ीस?\nकब?"), catalogue, "follow_up", true)).toEqual({
+      type: "follow_up", on: true, questions: ["फ़ीस?", "कब?"],
+    });
+    expect(armCommand(ticked(""), catalogue, "follow_up", true)).toEqual({ type: "follow_up", on: true });
+    expect(armCommand(ticked("फ़ीस?"), catalogue, "follow_up", false)).toEqual({ type: "follow_up", on: false });
   });
 });

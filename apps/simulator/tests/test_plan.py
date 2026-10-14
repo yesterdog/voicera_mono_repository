@@ -110,8 +110,8 @@ def test_an_unknown_preset_or_language_is_refused():
 def test_the_catalogue_describes_every_test_and_its_settings():
     catalogue = P.catalogue()
     ids = [t["id"] for t in catalogue["tests"]]
-    assert ids == ["barge_in", "backchannel"]
-    assert [t["live"] for t in catalogue["tests"]] == [True, False]     # only barge-in is offered during a call
+    assert ids == ["barge_in", "follow_up", "backchannel"]
+    assert [t["live"] for t in catalogue["tests"]] == [True, True, False]   # backchannel only runs from a plan
     barge = catalogue["tests"][0]
     assert barge["label"] and barge["description"]
     fields = {f["key"]: f for f in barge["settings"]}
@@ -147,3 +147,60 @@ def test_the_old_scripted_scenarios_keep_a_silent_caller_but_a_plain_call_replie
 
 def test_the_catalogue_says_the_caller_replies_by_default():
     assert P.catalogue()["call"]["respond"] == {"default": True}
+
+
+# ---- follow-up questions -------------------------------------------------------------------
+
+def test_a_bare_follow_up_tick_asks_one_generic_question():
+    plan = parse(behaviours={"follow_up": {"on": True}})
+    assert plan.follow_up.questions == ()
+    assert plan.enabled_tests() == ["follow_up"]
+    assert plan.timed_tests() == []          # it is asked in the conversation, not at a moment of the agent's speech
+    assert plan.to_dict()["behaviours"] == {"follow_up": {"on": True, "questions": []}}
+
+
+def test_follow_up_questions_are_taken_from_the_plan_and_trimmed():
+    plan = parse(behaviours={"follow_up": {"on": True, "questions": ["  फ़ीस कितनी है?  ", "कब तक?"]}})
+    assert plan.follow_up.questions == ("फ़ीस कितनी है?", "कब तक?")
+    assert P.parse_plan(plan.to_dict()).to_dict() == plan.to_dict()
+
+
+def test_follow_ups_run_after_the_timed_tests_in_the_list_of_tests():
+    plan = parse(behaviours={"follow_up": {"on": True}, "barge_in": {"on": True}, "backchannel": {"on": True}})
+    assert plan.enabled_tests() == ["backchannel", "barge_in", "follow_up"]
+    assert plan.timed_tests() == ["backchannel", "barge_in"]
+
+
+def test_a_follow_up_that_is_off_is_not_stored():
+    assert parse(behaviours={"follow_up": {"on": False}}).follow_up is None
+
+
+@pytest.mark.parametrize("block,fragment", [
+    ({"on": True, "questions": "फ़ीस?"}, "questions"),
+    ({"on": True, "questions": [1]}, "questions"),
+    ({"on": True, "questions": ["  "]}, "questions"),
+    ({"on": True, "questions": ["x" * 301]}, "questions"),
+    ({"on": True, "questions": ["a?"] * (P.MAX_FOLLOW_UPS + 1)}, "questions"),
+    ({"on": True, "depth": 2}, "depth"),
+    ({"on": "yes"}, "on"),
+])
+def test_invalid_follow_up_settings_say_what_is_wrong(block, fragment):
+    with pytest.raises(P.PlanError) as exc:
+        parse(behaviours={"follow_up": block})
+    assert any(fragment in problem for problem in exc.value.problems), exc.value.problems
+
+
+def test_a_follow_up_needs_a_caller_that_replies():
+    """Without replies there is no answer to follow up on."""
+    with pytest.raises(P.PlanError) as exc:
+        P.parse_plan({"call": {"language": "hi", "respond": False}, "behaviours": {"follow_up": {"on": True}}})
+    assert any("follow_up" in problem and "repl" in problem for problem in exc.value.problems)
+    P.parse_plan({"call": {"language": "hi", "respond": False}, "behaviours": {"follow_up": {"on": False}}})
+
+
+def test_the_catalogue_describes_the_follow_up_settings():
+    follow = next(t for t in P.catalogue()["tests"] if t["id"] == "follow_up")
+    assert follow["label"] and follow["description"] and follow["live"] is True
+    questions = {f["key"]: f for f in follow["settings"]}["questions"]
+    assert questions["type"] == "lines" and questions["default"] == [] and questions["optional"] is True
+    assert questions["max_items"] == P.MAX_FOLLOW_UPS and questions["max_length"] == 300
