@@ -61,6 +61,14 @@ class Settings(BaseSettings):
         default="",
         description="OpenAI API key for knowledge-base embeddings (temporary global key)",
     )
+    KB_EMBEDDING_BASE_URL: str = Field(
+        default="",
+        description=(
+            "Optional OpenAI-compatible base URL for embeddings, e.g. "
+            "https://generativelanguage.googleapis.com/v1beta/openai/ for Gemini. "
+            "Empty uses OpenAI."
+        ),
+    )
     KB_EMBEDDING_MODEL: str = Field(
         default="text-embedding-3-small",
         description="Embedding model for knowledge-base ingest and retrieval",

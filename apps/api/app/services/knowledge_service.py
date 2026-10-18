@@ -17,7 +17,7 @@ from openai import OpenAI
 from app.config import settings
 from app.database import get_database
 from app.rag.chroma_store import DEFAULT_COLLECTION, delete_chunks_for_document, query_chroma
-from app.rag.ingest_pipeline import IngestPipelineError, ingest_pdf_bytes
+from app.rag.ingest_pipeline import IngestPipelineError, ingest_pdf_bytes, ingest_texts
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +74,10 @@ def kb_storage_key(org_id: str, document_id: str, filename: str) -> str:
 
 def _embedding_api_key() -> str:
     return (settings.KB_EMBEDDING_API_KEY or "").strip()
+
+
+def _embedding_base_url() -> str | None:
+    return (settings.KB_EMBEDDING_BASE_URL or "").strip() or None
 
 
 def _user_friendly_ingest_error(exc: BaseException) -> str:
@@ -250,7 +254,7 @@ def retrieve_chunks_for_query(
     if not chroma_dir.is_dir():
         return []
 
-    client = OpenAI(api_key=api_key)
+    client = OpenAI(api_key=api_key, base_url=_embedding_base_url())
     try:
         emb_resp = client.embeddings.create(
             model=settings.KB_EMBEDDING_MODEL,
@@ -392,6 +396,7 @@ def run_ingest_job(
             collection=DEFAULT_COLLECTION,
             embedding_model=settings.KB_EMBEDDING_MODEL,
             openai_api_key=api_key,
+            openai_base_url=_embedding_base_url(),
             org_id=org_id,
             document_id=document_id,
         )
@@ -424,3 +429,57 @@ def run_ingest_job(
             status="failed",
             error_message=_user_friendly_ingest_error(exc),
         )
+
+
+def ingest_text_document(
+    org_id: str,
+    display_name: str,
+    sources: list[tuple[str, str]],
+) -> dict[str, Any]:
+    """Create one knowledge document from plain-text sources and embed it now.
+
+    For corpora assembled outside the PDF upload flow (e.g. kb/dog_knowledge).
+    Each source is chunked separately and every chunk is labelled with its
+    source name. There is no stored original, so the document has no preview.
+    """
+    api_key = _embedding_api_key()
+    if not api_key:
+        raise KnowledgeRetrievalError("KB_EMBEDDING_API_KEY is not configured")
+    document_id = create_document_pending(org_id, display_name)
+    try:
+        result = ingest_texts(
+            sources=sources,
+            display_name=display_name,
+            chunk_id_prefix=document_id,
+            chroma_dir=chroma_dir_for_org(org_id),
+            collection=DEFAULT_COLLECTION,
+            embedding_model=settings.KB_EMBEDDING_MODEL,
+            openai_api_key=api_key,
+            openai_base_url=_embedding_base_url(),
+            org_id=org_id,
+            document_id=document_id,
+            label_chunks=True,
+        )
+    except Exception as exc:
+        update_document(
+            document_id,
+            org_id,
+            status="failed",
+            error_message=_user_friendly_ingest_error(exc),
+        )
+        raise
+    update_document(
+        document_id,
+        org_id,
+        status="ready",
+        chunk_count=result.num_chunks,
+        embedding_model=result.embedding_model,
+    )
+    logger.info(
+        "Knowledge text ingest ready document_id=%s org_id=%s sources=%s chunks=%s",
+        document_id,
+        org_id,
+        len(sources),
+        result.num_chunks,
+    )
+    return get_document(org_id, document_id) or {"document_id": document_id}
