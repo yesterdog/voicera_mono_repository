@@ -1,0 +1,31 @@
+# Standalone stack (not part of Voicera's compose project). Joins Voicera's
+# app network so the runtime can POST /trigger and nginx can proxy NeuraCX to
+# /feedback/ws/* and /feedback/status.
+#
+# Internet egress goes through its own `egress` network, SNATed to
+# 129.121.141.221: BSNL's NeuraCX API only accepts that source address, while
+# the box's other address (129.121.140.95, used by Docker's default networks)
+# is silently dropped (verified 2026-10-18). gw_priority makes `egress` the
+# default route; app-network still resolves Voicera's containers by name.
+services:
+  feedback_caller:
+    build: .
+    container_name: voicera_feedback_caller
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/data
+      - ${GEMINI_KEY_PATH:-${HOME}/gem_api_key}:/run/secrets/gem_api_key:ro
+      - ${NEURACX_CREDS_PATH:-${HOME}/neura_bsnl_api}:/run/secrets/neura_bsnl_api:ro
+    networks:
+      egress:
+        gw_priority: 100
+      voicera_oss_app-network: {}
+
+networks:
+  egress:
+    driver: bridge
+    driver_opts:
+      com.docker.network.host_ipv4: ${EGRESS_IP:-129.121.141.221}
+  voicera_oss_app-network:
+    external: true
