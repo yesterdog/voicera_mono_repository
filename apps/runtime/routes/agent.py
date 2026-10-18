@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -15,6 +16,7 @@ from apps.runtime.services.agent_routing import (
     telephony_provider,
 )
 from apps.runtime.services.backend import BackendError, backend_client
+from apps.runtime.services.call_end_webhook import notify_call_ended
 from apps.runtime.services.pipecat.audio import resolve_custom_variables
 from apps.runtime.services.pipecat.runners import run_telephony_bot, run_websocket_bot
 from apps.telephony import parse_stream_start
@@ -36,6 +38,9 @@ async def agent_websocket(websocket: WebSocket, org_id: str, agent_id: str) -> N
 
     call_sid: str | None = None
     stream_sid: str | None = None
+    provider: str | None = None
+    start_info: dict[str, Any] = {}
+    call_started_at: float | None = None
 
     try:
         agent = await backend_client.get_agent(agent_id, org_id)
@@ -158,6 +163,7 @@ async def agent_websocket(websocket: WebSocket, org_id: str, agent_id: str) -> N
             return
 
         start_info = data.get("start") or {}
+        call_started_at = time.monotonic()
         stream_meta = parse_stream_start(start_info)
         call_sid = (
             stream_meta.get("provider_call_sid")
@@ -267,3 +273,12 @@ async def agent_websocket(websocket: WebSocket, org_id: str, agent_id: str) -> N
             agent_id,
             call_sid,
         )
+        if call_started_at is not None:
+            notify_call_ended(
+                provider=provider,
+                org_id=org_id,
+                agent_id=agent_id,
+                call_sid=call_sid,
+                start_info=start_info,
+                duration_seconds=time.monotonic() - call_started_at,
+            )

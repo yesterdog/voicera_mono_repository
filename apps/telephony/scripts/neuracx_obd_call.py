@@ -81,6 +81,9 @@ def build_payload(args: argparse.Namespace) -> dict:
             "start_phase": "answered",
             "chunk_size": 1600,
             "duration": args.duration,
+            # Echoed back in the WS start event; the runtime's call-end webhook
+            # skips calls tagged outbound (no feedback callback for our own calls).
+            "custom_param": {"voicera_direction": "outbound"},
         },
     }
     if not args.no_events:
