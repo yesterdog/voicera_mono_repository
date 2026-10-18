@@ -66,6 +66,16 @@ class NeuraCXFrameSerializer(FrameSerializer):
     # are accumulated before emitting a media event.
     MIN_OUT_BYTES = 1600
 
+    # Output frame length the transport should use for this provider: 10 x
+    # 10 ms = 100 ms = 1600 bytes at 8 kHz, so every frame clears
+    # MIN_OUT_BYTES on its own. Read by the runtime's transport factory.
+    # With Pipecat's default 40 ms frames this serializer had to return None
+    # for 2 of every 3 frames while buffering, and FastAPIWebsocketTransport
+    # skips its real-time pacing sleep for frames that send nothing — so
+    # audio went out at ~3x real time, which NeuraCX plays back choppy and
+    # clipped (measured 2026-10-18: 6.84 s of audio sent in 2.2 s).
+    AUDIO_OUT_10MS_CHUNKS = 10
+
     # If more than IDLE_FLUSH_SECONDS pass between outbound AudioRawFrames,
     # the accumulator is treated as belonging to a previous utterance and
     # discarded before appending the new frame — otherwise the tail of one

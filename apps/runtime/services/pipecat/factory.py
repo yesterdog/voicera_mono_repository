@@ -82,6 +82,10 @@ def build_pipeline_components(
             audio_out_enabled=True,
             add_wav_header=False,
             serializer=serializer,
+            # Providers with a minimum outbound payload size (NeuraCX) ask
+            # for longer output frames so each one is sent — and paced —
+            # on its own. Pipecat's default is 4 (40 ms).
+            audio_out_10ms_chunks=getattr(serializer, "AUDIO_OUT_10MS_CHUNKS", 4),
         ),
     )
 
