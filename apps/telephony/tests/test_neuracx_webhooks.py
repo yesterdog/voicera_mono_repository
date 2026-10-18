@@ -54,3 +54,14 @@ def test_normalize_feeds_shared_hangup_pipeline() -> None:
 
 def test_normalize_empty_payload_is_inert() -> None:
     assert normalize_status_webhook({}) == {}
+
+
+def test_normalize_strips_documented_call_prefix() -> None:
+    normalized = normalize_status_webhook(
+        {"event": "call.completed", "call_id": "955", "from": "+919188921002", "to": "+918220295938", "duration": 42}
+    )
+    assert normalized["Event"] == "hangup"
+    assert normalized["CallStatus"] == "completed"
+    assert normalized["From"] == "+919188921002"
+
+    assert normalize_status_webhook({"event": "call.ringing", "call_id": "955"})["Event"] == "ringing"

@@ -37,6 +37,10 @@ def _get_nested(payload: Mapping[str, Any], *keys: str) -> Any:
 def normalize_status_webhook(payload: Mapping[str, Any]) -> dict[str, str]:
     """Map a NeuraCX status pingback onto the shared webhook field names."""
     status = str(payload.get("status") or payload.get("event") or "").strip().lower()
+    # NeuraCX's developer docs (neuracx.io/developer-docs, OBD pingbacks)
+    # name events "call.initiated", "call.completed", ... — strip the prefix
+    # so they match the bare statuses below.
+    status = status.removeprefix("call.")
     call_id = (
         payload.get("call_id")
         or payload.get("callId")
