@@ -6,7 +6,7 @@ import json
 import time
 from typing import Any
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from loguru import logger
 
 from apps.runtime.constants import telephony_sample_rate
@@ -17,8 +17,10 @@ from apps.runtime.services.simulator_session import (
     SimulatorGate,
     UnsupportedSimulatorProvider,
     build_simulator_start,
+    is_enabled,
     resolve_provider,
 )
+from apps.runtime.services.simulator_stats import stats
 
 router = APIRouter()
 
@@ -49,6 +51,7 @@ async def simulator_websocket(websocket: WebSocket, org_id: str, agent_id: str) 
         return
 
     await websocket.accept()
+    stats.session_started()
     call_sid: str | None = None
     try:
         agent = await backend_client.get_agent(agent_id, org_id)
@@ -101,3 +104,20 @@ async def simulator_websocket(websocket: WebSocket, org_id: str, agent_id: str) 
     except Exception:
         logger.exception("Simulator pipeline failed agent_id={} call_sid={}", agent_id, call_sid)
         await _close(websocket, 1011, "Pipeline error")
+    finally:
+        stats.session_ended()
+
+
+@router.get("/simulator/stats")
+async def simulator_stats(request: Request) -> dict[str, Any]:
+    """Open simulator sessions and process load, for the load-test tool.
+
+    Gated like the WebSocket: 404 while ``SIMULATOR_ENABLED`` is off, 403 for a wrong or
+    missing ``X-Simulator-Token`` when ``SIMULATOR_TOKEN`` is set.
+    """
+    if not is_enabled():
+        raise HTTPException(status_code=404, detail="Not Found")
+    allowed, _code, reason = SimulatorGate().check(request.headers.get(TOKEN_HEADER))
+    if not allowed:
+        raise HTTPException(status_code=403, detail=reason)
+    return stats.snapshot()
