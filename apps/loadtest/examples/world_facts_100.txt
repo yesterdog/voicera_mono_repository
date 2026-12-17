@@ -1,0 +1,102 @@
+# 100 simple world-fact questions, English. One question per line; lines that start with # are ignored.
+# The callers do not check the answers. They only record what the agent says back.
+What is the tallest mountain in the world?
+What is the deepest ocean in the world?
+What is the longest river in the world?
+What is the largest desert in the world?
+What is the largest ocean on Earth?
+Which is the largest country in the world by area?
+Which is the smallest country in the world?
+Which country has the most people?
+What is the capital of France?
+What is the capital of Japan?
+What is the capital of Australia?
+What is the capital of Canada?
+What is the capital of Brazil?
+What is the capital of Egypt?
+What is the capital of Kenya?
+Which is the largest island in the world?
+Which is the largest lake in the world?
+What is the highest waterfall in the world?
+Which continent is the coldest?
+Which continent has the most countries?
+Which continent is the largest?
+Which is the longest river in India?
+What is the highest mountain in India?
+Which is the largest state in India by area?
+What is the capital of India?
+Who was the first Prime Minister of India?
+Who was the first President of India?
+In which year did India become independent?
+Who is known as the Father of the Nation in India?
+What is the national animal of India?
+What is the national bird of India?
+What is the national flower of India?
+How many states are there in India?
+Which city is called the Pink City of India?
+Who wrote the Indian national anthem?
+Who built the Taj Mahal?
+In which city is the Taj Mahal?
+What is the tallest building in the world?
+Who painted the Mona Lisa?
+Who wrote Romeo and Juliet?
+Who was the first person to walk on the Moon?
+Who was the first woman to travel to space?
+Who was the first Indian to travel to space?
+In which year did World War Two end?
+Who sailed from Spain to the Americas in fourteen ninety two?
+Who invented the telephone?
+Who invented the light bulb?
+Who discovered gravity?
+Who proposed the theory of relativity?
+Who was the first President of the United States?
+Who was the first emperor of Rome?
+Which country gave the Statue of Liberty to the United States?
+In which country is the Great Wall located?
+In which country are the pyramids of Giza?
+In which city is the Eiffel Tower?
+Who was the first Mughal emperor?
+Who was the first woman Prime Minister of India?
+Who was the first woman to climb Mount Everest?
+Who were the first two men to reach the top of Mount Everest?
+Which is the largest planet in our solar system?
+Which planet is closest to the Sun?
+Which planet is called the Red Planet?
+How many planets are in our solar system?
+What is the closest star to Earth?
+What is the largest moon of Saturn?
+How many days are there in a leap year?
+How many continents are there?
+How many oceans are there?
+What is the chemical formula of water?
+What gas do humans need to breathe?
+What gas do plants take in from the air?
+What is the hardest natural substance?
+What is the lightest gas?
+What is the boiling point of water in degrees Celsius?
+What is the freezing point of water in degrees Celsius?
+Which travels faster, light or sound?
+How many bones are in an adult human body?
+What is the largest organ of the human body?
+How many hearts does an octopus have?
+What is the largest animal in the world?
+What is the fastest land animal?
+What is the tallest animal in the world?
+What is the largest bird in the world?
+Which animal is known as the King of the Jungle?
+How many legs does a spider have?
+Which mammal can fly?
+What is a baby kangaroo called?
+Which is the largest land animal?
+Which animal has black and white stripes?
+How many minutes are there in one hour?
+How many colours are there in a rainbow?
+What is the smallest prime number?
+What is the square root of sixty four?
+Which month has the fewest days?
+Which sport is played at Wimbledon?
+Which country hosted the first modern Olympic Games?
+How many players are in a football team on the field?
+Which country won the first FIFA World Cup?
+What is the capital of Italy?
+Which ocean lies between Africa and Australia?
