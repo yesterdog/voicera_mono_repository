@@ -154,10 +154,20 @@ class BodhanTTSService(TTSService):
                 rate,
             )
 
+        # Tell Pipecat the model, voice and language this service uses (the request
+        # below still reads the adapter's own fields): otherwise it logs NOT_GIVEN on
+        # every call and the TTS usage metric carries an empty model.
+        settings = TTSSettings(
+            model=model,
+            voice=voice.strip(),
+            language=language.strip().lower(),
+        )
+
         super().__init__(
             sample_rate=rate,
             push_start_frame=True,
             push_stop_frames=True,
+            settings=settings,
             **kwargs,
         )
 
