@@ -140,7 +140,7 @@
             "type": "prometheus",
             "uid": "voicera-prometheus"
           },
-          "expr": "sum(increase(voicera_usage_asr_seconds_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[$__range])) / 60",
+          "expr": "sum(clamp_min((voicera_usage_asr_seconds_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"} - (voicera_usage_asr_seconds_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"} offset $__range)) or voicera_usage_asr_seconds_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"}, 0)) / 60",
           "refId": "A",
           "legendFormat": "",
           "instant": true,
@@ -205,7 +205,7 @@
             "type": "prometheus",
             "uid": "voicera-prometheus"
           },
-          "expr": "sum(increase(voicera_usage_tts_characters_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[$__range]))",
+          "expr": "sum(clamp_min((voicera_usage_tts_characters_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"} - (voicera_usage_tts_characters_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"} offset $__range)) or voicera_usage_tts_characters_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"}, 0))",
           "refId": "A",
           "legendFormat": "",
           "instant": true,
@@ -269,7 +269,7 @@
             "type": "prometheus",
             "uid": "voicera-prometheus"
           },
-          "expr": "sum(increase(voicera_usage_llm_tokens_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[$__range]))",
+          "expr": "sum(clamp_min((voicera_usage_llm_tokens_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"} - (voicera_usage_llm_tokens_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"} offset $__range)) or voicera_usage_llm_tokens_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"}, 0))",
           "refId": "A",
           "legendFormat": "",
           "instant": true,
@@ -333,7 +333,7 @@
             "type": "prometheus",
             "uid": "voicera-prometheus"
           },
-          "expr": "sum(increase(voicera_calls_total{org_id=~\"$org\"}[$__range]))",
+          "expr": "sum(clamp_min((voicera_calls_total{org_id=~\"$org\"} - (voicera_calls_total{org_id=~\"$org\"} offset $__range)) or voicera_calls_total{org_id=~\"$org\"}, 0))",
           "refId": "A",
           "legendFormat": "",
           "instant": true,
@@ -861,7 +861,7 @@
             "type": "prometheus",
             "uid": "voicera-prometheus"
           },
-          "expr": "(sum by (org_id) (increase(voicera_usage_asr_seconds_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[$__range]) / 60)) * on (org_id) group_left (org_name) (max by (org_id, org_name) (voicera_calls_total) * 0 + 1)",
+          "expr": "(sum by (org_id) (clamp_min((voicera_usage_asr_seconds_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"} - (voicera_usage_asr_seconds_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"} offset $__range)) or voicera_usage_asr_seconds_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"}, 0)) / 60) * on (org_id) group_left (org_name) (max by (org_id, org_name) (voicera_calls_total) * 0 + 1)",
           "refId": "A",
           "legendFormat": "",
           "instant": true,
@@ -874,7 +874,7 @@
             "type": "prometheus",
             "uid": "voicera-prometheus"
           },
-          "expr": "sum by (org_id) (increase(voicera_usage_tts_characters_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[$__range]))",
+          "expr": "sum by (org_id) (clamp_min((voicera_usage_tts_characters_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"} - (voicera_usage_tts_characters_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"} offset $__range)) or voicera_usage_tts_characters_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"}, 0))",
           "refId": "B",
           "legendFormat": "",
           "instant": true,
@@ -887,7 +887,7 @@
             "type": "prometheus",
             "uid": "voicera-prometheus"
           },
-          "expr": "sum by (org_id) (increase(voicera_usage_llm_tokens_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[$__range]))",
+          "expr": "sum by (org_id) (clamp_min((voicera_usage_llm_tokens_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"} - (voicera_usage_llm_tokens_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"} offset $__range)) or voicera_usage_llm_tokens_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"}, 0))",
           "refId": "C",
           "legendFormat": "",
           "instant": true,
@@ -900,7 +900,7 @@
             "type": "prometheus",
             "uid": "voicera-prometheus"
           },
-          "expr": "sum by (org_id) (increase(voicera_calls_total{org_id=~\"$org\"}[$__range]))",
+          "expr": "sum by (org_id) (clamp_min((voicera_calls_total{org_id=~\"$org\"} - (voicera_calls_total{org_id=~\"$org\"} offset $__range)) or voicera_calls_total{org_id=~\"$org\"}, 0))",
           "refId": "D",
           "legendFormat": "",
           "instant": true,
