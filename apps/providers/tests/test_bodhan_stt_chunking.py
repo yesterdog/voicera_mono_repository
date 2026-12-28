@@ -143,3 +143,30 @@ def test_audio_held_before_the_session_is_capped(monkeypatch):
         assert len(svc._tx_buf) == bodhan_stt.MAX_PRE_SESSION_MS * 16000 // 1000 * 2
 
     asyncio.run(run())
+
+
+def test_audio_dropped_before_the_session_is_not_counted_as_usage(monkeypatch):
+    # Pipecat adds a frame's seconds to the usage total before run_stt, so audio
+    # that the pre-session hold then discards must be taken back out.
+    async def run():
+        svc, _ = _service(monkeypatch)
+        svc._session_ready = False
+        for _ in range(150):  # 3 s arrive before session.updated; only 2 s are kept
+            svc._record_stt_audio_usage(FRAME_20MS)
+            await svc._send_audio(FRAME_20MS)
+        assert len(svc._tx_buf) == bodhan_stt.MAX_PRE_SESSION_MS * 16000 // 1000 * 2
+        assert abs(svc._stt_usage_pending_seconds - 2.0) < 1e-6
+
+    asyncio.run(run())
+
+
+def test_audio_within_the_hold_is_counted_in_full(monkeypatch):
+    async def run():
+        svc, _ = _service(monkeypatch)
+        svc._session_ready = False
+        for _ in range(50):  # 1 s, under the 2 s cap
+            svc._record_stt_audio_usage(FRAME_20MS)
+            await svc._send_audio(FRAME_20MS)
+        assert abs(svc._stt_usage_pending_seconds - 1.0) < 1e-6
+
+    asyncio.run(run())

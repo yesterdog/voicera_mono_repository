@@ -25,7 +25,15 @@ def _model_to_dict(value: Any) -> Any:
     return value
 
 
-_NAME_SUFFIXES = ("STTService", "TTSService", "STT", "TTS", "Service")
+_NAME_SUFFIXES = (
+    "STTService",
+    "TTSService",
+    "LLMService",
+    "STT",
+    "TTS",
+    "LLM",
+    "Service",
+)
 
 
 def _provider_of(processor: str) -> str:
@@ -63,7 +71,8 @@ class CallMetricsWriter:
             "user_to_bot_secs": [],
             "breakdowns": [],
         }
-        # Billable units, summed per (stage, processor, model).
+        # Usage units (audio seconds, characters, tokens), summed per
+        # (stage, processor, model).
         self._usage: dict[tuple[str, str, str | None], dict[str, Any]] = {}
 
     @property
@@ -120,7 +129,7 @@ class CallMetricsWriter:
         characters: int = 0,
         audio_seconds: float = 0.0,
     ) -> None:
-        """Add billable units: TTS ``characters`` or STT ``audio_seconds``."""
+        """Add usage units: TTS ``characters`` or STT ``audio_seconds``."""
         line = self._usage.setdefault(
             (stage, processor, model),
             {
@@ -135,6 +144,50 @@ class CallMetricsWriter:
         )
         line["characters"] += characters
         line["audio_seconds"] += audio_seconds
+        line["events"] += 1
+
+    def record_llm_usage(
+        self,
+        processor: str,
+        model: str | None,
+        *,
+        prompt_tokens: int,
+        completion_tokens: int,
+        total_tokens: int,
+        cache_read_input_tokens: int | None = None,
+        reasoning_tokens: int | None = None,
+    ) -> None:
+        """Add the tokens of one LLM completion.
+
+        Each call is one completion's own usage (Pipecat reports a completion's
+        final figures once, not a running total), so calls are simply added.
+        ``cache_read_input_tokens`` and ``reasoning_tokens`` are breakdowns that
+        stay ``None`` on the line until a provider reports them.
+        """
+        line = self._usage.setdefault(
+            ("llm", processor, model),
+            {
+                "stage": "llm",
+                "processor": processor,
+                "provider": _provider_of(processor),
+                "model": model,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "cache_read_input_tokens": None,
+                "reasoning_tokens": None,
+                "events": 0,
+            },
+        )
+        line["prompt_tokens"] += prompt_tokens
+        line["completion_tokens"] += completion_tokens
+        line["total_tokens"] += total_tokens
+        for key, value in (
+            ("cache_read_input_tokens", cache_read_input_tokens),
+            ("reasoning_tokens", reasoning_tokens),
+        ):
+            if value is not None:
+                line[key] = (line[key] or 0) + value
         line["events"] += 1
 
     def _build_summary(self) -> dict[str, Any]:

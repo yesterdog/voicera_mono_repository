@@ -1,4 +1,4 @@
-"""Count billable STT/TTS units from Pipecat usage metrics.
+"""Count STT seconds, TTS characters and LLM tokens from Pipecat usage metrics.
 
 Pipecat services report what they consumed in ``MetricsFrame`` s when
 ``PipelineParams.enable_usage_metrics`` is on:
@@ -6,10 +6,17 @@ Pipecat services report what they consumed in ``MetricsFrame`` s when
 * TTS: ``TTSUsageMetricsData.value`` = characters sent for synthesis
 * STT: ``STTUsageMetricsData.value.audio_seconds`` = audio submitted since the
   last report (a delta; consumers sum it)
+* LLM: ``LLMUsageMetricsData.value`` = token counts of ONE completion. Pipecat's
+  OpenAI-compatible base service keeps the latest usage chunk of a stream (some
+  servers send a cumulative snapshot per chunk) and reports it once after the
+  stream ends, in a ``finally`` so a cancelled response is counted too; the
+  Anthropic and Google services likewise report once per completion. So each
+  frame is that completion's own total and frames are added, never replaced.
+  A service that reports no usage emits no frame (or an all-zero one), and
+  nothing is recorded for it: "not reported" is not the same as zero.
 
-Those are the units a provider such as Bodhan bills on (₹ per audio minute for
-STT, ₹ per 10,000 input characters for TTS). This observer sums them into the
-call's ``CallMetricsWriter``; it never sees or stores the text itself.
+This observer sums them into the call's ``CallMetricsWriter``; it never sees or
+stores the text itself.
 """
 
 from __future__ import annotations
@@ -18,7 +25,11 @@ from collections import OrderedDict
 from typing import Any
 
 from pipecat.frames.frames import MetricsFrame
-from pipecat.metrics.metrics import STTUsageMetricsData, TTSUsageMetricsData
+from pipecat.metrics.metrics import (
+    LLMUsageMetricsData,
+    STTUsageMetricsData,
+    TTSUsageMetricsData,
+)
 from pipecat.observers.base_observer import BaseObserver, FramePushed
 
 from apps.runtime.services.pipecat.metrics.writer import CallMetricsWriter
@@ -29,7 +40,7 @@ _SEEN_LIMIT = 512
 
 
 class UsageObserver(BaseObserver):
-    """Feed STT audio seconds and TTS characters into a ``CallMetricsWriter``."""
+    """Feed STT audio seconds, TTS characters and LLM tokens into a ``CallMetricsWriter``."""
 
     def __init__(self, writer: CallMetricsWriter) -> None:
         super().__init__()
@@ -59,4 +70,21 @@ class UsageObserver(BaseObserver):
                     item.processor,
                     item.model,
                     audio_seconds=float(item.value.audio_seconds),
+                )
+            elif isinstance(item, LLMUsageMetricsData):
+                tokens = item.value
+                if not (
+                    tokens.prompt_tokens
+                    or tokens.completion_tokens
+                    or tokens.total_tokens
+                ):
+                    continue
+                self._writer.record_llm_usage(
+                    item.processor,
+                    item.model,
+                    prompt_tokens=int(tokens.prompt_tokens),
+                    completion_tokens=int(tokens.completion_tokens),
+                    total_tokens=int(tokens.total_tokens),
+                    cache_read_input_tokens=tokens.cache_read_input_tokens,
+                    reasoning_tokens=tokens.reasoning_tokens,
                 )
