@@ -267,6 +267,12 @@ def _ensure_call_metrics(db: Database, existing: set[str]) -> None:
         [("org_id", 1), ("call_id", 1)],
         name="org_call_id_index",
     )
+    # Usage reports and the /metrics scrape filter by org and recording time.
+    _ensure_index(
+        call_metrics,
+        [("org_id", 1), ("recorded_at", 1)],
+        name="org_recorded_at_index",
+    )
 
 
 def _ensure_campaigns(db: Database, existing: set[str]) -> None:

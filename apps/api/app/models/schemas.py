@@ -848,6 +848,9 @@ class CallMetricsBody(BaseModel):
     transport: Optional[dict[str, Any]] = None
     turns: list[dict[str, Any]] = Field(default_factory=list)
     latencies: dict[str, Any] = Field(default_factory=dict)
+    # Per (stage, processor, model) usage lines: STT audio_seconds, TTS
+    # characters, LLM token counts. Absent from older runtimes.
+    usage: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class CallMetricsResponse(BaseModel):
@@ -860,6 +863,36 @@ class CallMetricsResponse(BaseModel):
     transport: Optional[dict[str, Any]] = None
     turns: list[dict[str, Any]] = Field(default_factory=list)
     latencies: dict[str, Any] = Field(default_factory=dict)
+    usage: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class UsageMetrics(BaseModel):
+    """Usage of one group of calls. A metric is ``None`` when nothing in the
+    group reported it (see ``reported``); that is "not reported", not zero."""
+
+    calls: int
+    asr_seconds: Optional[float] = None
+    asr_minutes: Optional[float] = None
+    tts_characters: Optional[int] = None
+    llm_prompt_tokens: Optional[int] = None
+    llm_completion_tokens: Optional[int] = None
+    llm_total_tokens: Optional[int] = None
+    reported: dict[str, bool] = Field(default_factory=dict)
+
+
+class UsageGroup(UsageMetrics):
+    key: str
+
+
+class UsageResponse(BaseModel):
+    """Per-organisation usage between two dates."""
+
+    org_id: str
+    from_date: str = Field(serialization_alias="from")
+    to_date: str = Field(serialization_alias="to")
+    group_by: str
+    groups: list[UsageGroup]
+    totals: UsageMetrics
 
 
 class CallLogResponse(BaseModel):

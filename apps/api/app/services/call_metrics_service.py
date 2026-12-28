@@ -58,6 +58,7 @@ def upsert_call_metrics(
         "transport": payload.get("transport"),
         "turns": payload.get("turns") or [],
         "latencies": payload.get("latencies") or {},
+        "usage": payload.get("usage") or [],
     }
     get_database()[COLLECTION].insert_one(doc)
     logger.info("CallMetrics created call_id=%s org=%s", call_id, org_id)
