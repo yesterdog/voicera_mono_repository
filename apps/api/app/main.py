@@ -22,6 +22,7 @@ from app.routers import (
     knowledge,
     languages,
     members,
+    metrics,
     organisations,
     phone_numbers,
     rag,
@@ -172,6 +173,8 @@ app.include_router(rag.router, prefix=settings.API_V1_PREFIX)
 app.include_router(events.router, prefix=settings.API_V1_PREFIX)
 app.include_router(tts_preview.router, prefix=settings.API_V1_PREFIX)
 app.include_router(usage.router, prefix=settings.API_V1_PREFIX)
+# Scrape endpoint lives at /metrics (no API prefix); 404 unless METRICS_TOKEN is set.
+app.include_router(metrics.router)
 
 
 @app.get("/", tags=["system"])

@@ -229,6 +229,8 @@ packaging==26.4
     #   build
     #   huggingface-hub
     #   onnxruntime
+prometheus-client==0.27.0
+    # via -r requirements.txt
 propcache==0.5.4
     # via
     #   aiohttp

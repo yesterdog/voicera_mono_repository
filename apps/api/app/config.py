@@ -48,6 +48,11 @@ class Settings(BaseSettings):
     MAILTRAP_FROM_NAME: str = "Voicera"
     FRONTEND_URL: str = "http://localhost:3000"
 
+    # GET /metrics (Prometheus). Unset = the endpoint does not exist (404).
+    METRICS_TOKEN: str = ""
+    # Seconds a /metrics aggregation is reused, so frequent scrapes cannot hammer the DB.
+    METRICS_CACHE_SECS: float = 30.0
+
     INTERNAL_API_KEY: str = ""
     PROVIDER_AUTH_ENCRYPTION_KEY: str = Field(
         default="",

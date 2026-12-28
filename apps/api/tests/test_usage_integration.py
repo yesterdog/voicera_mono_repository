@@ -122,3 +122,22 @@ def test_by_provider_and_model(usage) -> None:
 
 def test_the_org_recorded_at_index_exists(db: Database) -> None:
     assert "org_recorded_at_index" in db["CallMetrics"].index_information()
+
+
+def test_metrics_snapshot_sums_every_org_from_the_database(db: Database) -> None:
+    from app.services.usage_metrics import fetch_snapshot
+
+    db["Organizations"].insert_many(
+        [{"org_id": "A", "name": "Org A"}, {"org_id": "B", "name": "Org B"}]
+    )
+    with patch("app.services.usage_metrics.get_database", return_value=db):
+        snapshot = fetch_snapshot()
+    assert snapshot["names"] == {"A": "Org A", "B": "Org B"}
+    assert snapshot["calls"] == {"A": 6, "B": 1}
+    rows = {(r["org_id"], r["provider"], r["model"]): r for r in snapshot["usage"]}
+    stt = rows[("A", "bodhan", "indic-transcribe")]
+    assert stt["asr_seconds"] == 60 + 30 + 120 + 600 and stt["asr_lines"] == 4
+    assert rows[("A", "bodhan", "other")]["asr_seconds"] == 30
+    assert rows[("A", "openai", "gemma-4")]["llm_prompt_tokens"] == 1000
+    assert rows[("A", "openai", "gemma-4")]["tts_lines"] == 0
+    assert rows[("B", "bodhan", "indic-speak")]["tts_characters"] == 9999
