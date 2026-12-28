@@ -895,7 +895,10 @@ async def put_call_metrics(
     """Upsert pipeline metrics for one call (bot JWT supported; write-once)."""
     org_id = _require_active_org(current_user)
     try:
-        return upsert_call_metrics(org_id, call_id, body.model_dump())
+        payload = body.model_dump()
+        # Only what was sent: an absent number is "not reported", not null.
+        payload["usage"] = [line.model_dump(exclude_none=True) for line in body.usage]
+        return upsert_call_metrics(org_id, call_id, payload)
     except CallLogNotFoundError as exc:
         _raise_call_not_found(exc)
 

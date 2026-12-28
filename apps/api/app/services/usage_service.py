@@ -32,14 +32,26 @@ _SUMS: dict[str, Any] = {
 _COUNTS = {"asr_lines": "stt", "tts_lines": "tts", "llm_lines": "llm"}
 
 
-# Docs written before the runtime normalised it can hold a null or blank model.
-MODEL_KEY: dict[str, Any] = {
-    "$cond": [
-        {"$gt": [{"$strLenCP": {"$ifNull": ["$usage.model", ""]}}, 0]},
-        "$usage.model",
-        "unknown",
-    ]
-}
+def _safe_label(field: str) -> dict[str, Any]:
+    """``field`` if it is a non-empty string, else "unknown".
+
+    Only type and equality checks: DocumentDB/FerretDB evaluate every branch of
+    ``$cond``, so a ``$strLenCP`` here would raise on a non-string and one badly
+    stored document would fail the aggregation for the whole organisation.
+    """
+    return {
+        "$cond": [
+            {"$and": [{"$eq": [{"$type": field}, "string"]}, {"$ne": [field, ""]}]},
+            field,
+            "unknown",
+        ]
+    }
+
+
+# Null, blank, missing or non-string values (documents written before the runtime
+# normalised them, or garbage) group as "unknown".
+MODEL_KEY: dict[str, Any] = _safe_label("$usage.model")
+PROVIDER_KEY: dict[str, Any] = _safe_label("$usage.provider")
 
 
 def _stage_is(stage: str) -> dict[str, Any]:
@@ -77,7 +89,7 @@ def build_pipeline(
     lower, upper = range_bounds(start, end)
     keys: dict[str, Any] = {
         "day": {"$substr": ["$recorded_at", 0, 10]},
-        "provider": "$usage.provider",
+        "provider": PROVIDER_KEY,
         "model": MODEL_KEY,
         "total": "all",
     }

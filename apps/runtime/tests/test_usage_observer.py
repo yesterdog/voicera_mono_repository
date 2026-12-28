@@ -178,3 +178,37 @@ def test_a_service_without_a_model_name_is_recorded_as_unknown() -> None:
     (line,) = writer.to_dict()["usage"]
     assert line["model"] == "unknown"
     assert line["characters"] == 45
+
+
+def test_the_writer_never_emits_an_invalid_usage_line() -> None:
+    # The API rejects negative, non-finite or non-string values; the runtime must
+    # not send them, whatever a provider's metrics contain.
+    import math
+
+    writer = _writer()
+    writer.record_usage("stt", "BodhanSTTService#1", 5, audio_seconds=float("nan"))
+    writer.record_usage("stt", "BodhanSTTService#1", 5, audio_seconds=-3.0)  # type: ignore[arg-type]
+    writer.record_usage("stt", "BodhanSTTService#1", 5, audio_seconds=float("inf"))  # type: ignore[arg-type]
+    writer.record_usage("tts", "BodhanTTSService#2", None, characters=-4)
+    writer.record_llm_usage("OpenAILLMService#3", "m", prompt_tokens=-1, completion_tokens=2, total_tokens=2)
+    for line in writer.to_dict()["usage"]:
+        assert isinstance(line["model"], str) and isinstance(line["processor"], str)
+        for key, value in line.items():
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                assert math.isfinite(value) and value >= 0, (key, value)
+    stt = next(l for l in writer.to_dict()["usage"] if l["stage"] == "stt")
+    assert stt["model"] == "5" and stt["audio_seconds"] == 0.0
+
+
+def test_a_nan_usage_value_does_not_break_the_observer() -> None:
+    writer = _writer()
+    observer = UsageObserver(writer)
+    frame = MetricsFrame(
+        data=[
+            STTUsageMetricsData(
+                processor="BodhanSTTService#2", model="m", value=STTUsage(audio_seconds=float("nan"))
+            )
+        ]
+    )
+    _push(observer, frame)
+    assert writer.to_dict()["usage"][0]["audio_seconds"] == 0.0

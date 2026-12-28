@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any, Literal
 
 from loguru import logger
@@ -46,9 +47,27 @@ def _provider_of(processor: str) -> str:
     return base.lower() or "unknown"
 
 
-def _model_of(model: str | None) -> str:
+def _model_of(model: Any) -> str:
     """A service that exposes no model name (Pipecat passes ``None`` or "") is "unknown"."""
-    return (model or "").strip() or "unknown"
+    return str(model if model is not None else "").strip() or "unknown"
+
+
+# The API rejects usage lines with negative or non-finite numbers (422), which
+# would lose the whole call's metrics; never send one.
+def _count(value: Any) -> int:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0
+    return int(number) if math.isfinite(number) and number > 0 else 0
+
+
+def _seconds(value: Any) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return number if math.isfinite(number) and number > 0 else 0.0
 
 
 class CallMetricsWriter:
@@ -136,6 +155,7 @@ class CallMetricsWriter:
     ) -> None:
         """Add usage units: TTS ``characters`` or STT ``audio_seconds``."""
         model = _model_of(model)
+        processor = str(processor or "")
         line = self._usage.setdefault(
             (stage, processor, model),
             {
@@ -148,8 +168,8 @@ class CallMetricsWriter:
                 "events": 0,
             },
         )
-        line["characters"] += characters
-        line["audio_seconds"] += audio_seconds
+        line["characters"] += _count(characters)
+        line["audio_seconds"] += _seconds(audio_seconds)
         line["events"] += 1
 
     def record_llm_usage(
@@ -171,6 +191,7 @@ class CallMetricsWriter:
         stay ``None`` on the line until a provider reports them.
         """
         model = _model_of(model)
+        processor = str(processor or "")
         line = self._usage.setdefault(
             ("llm", processor, model),
             {
@@ -186,15 +207,15 @@ class CallMetricsWriter:
                 "events": 0,
             },
         )
-        line["prompt_tokens"] += prompt_tokens
-        line["completion_tokens"] += completion_tokens
-        line["total_tokens"] += total_tokens
+        line["prompt_tokens"] += _count(prompt_tokens)
+        line["completion_tokens"] += _count(completion_tokens)
+        line["total_tokens"] += _count(total_tokens)
         for key, value in (
             ("cache_read_input_tokens", cache_read_input_tokens),
             ("reasoning_tokens", reasoning_tokens),
         ):
             if value is not None:
-                line[key] = (line[key] or 0) + value
+                line[key] = (line[key] or 0) + _count(value)
         line["events"] += 1
 
     def _build_summary(self) -> dict[str, Any]:

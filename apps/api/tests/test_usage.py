@@ -187,7 +187,7 @@ def test_group_by_changes_the_group_key(aggregate, group_by: str) -> None:
     key = pipelines[0][-3]["$group"]["_id"]["k"]
     expected = {
         "day": {"$substr": ["$recorded_at", 0, 10]},
-        "provider": "$usage.provider",
+        "provider": usage_service.PROVIDER_KEY,
         "model": usage_service.MODEL_KEY,
     }[group_by]
     assert key == expected
@@ -200,9 +200,15 @@ def test_unknown_model_group_is_shown_as_unknown(aggregate) -> None:
     assert group["key"] == "unknown" and group["tts_characters"] == 500
 
 
-def test_the_model_key_maps_null_and_blank_to_unknown() -> None:
-    assert usage_service.MODEL_KEY["$cond"][2] == "unknown"
-    assert usage_service.MODEL_KEY["$cond"][1] == "$usage.model"
+def test_label_keys_never_call_a_string_function_on_unchecked_input() -> None:
+    # $strLenCP raises on a non-string (and $cond evaluates both branches), so
+    # one badly stored doc would fail the whole org's aggregation.
+    for key, field in ((usage_service.MODEL_KEY, "$usage.model"), (usage_service.PROVIDER_KEY, "$usage.provider")):
+        assert "$strLenCP" not in str(key)
+        condition, then, otherwise = key["$cond"]
+        assert {"$eq": [{"$type": field}, "string"]} in condition["$and"]
+        assert {"$ne": [field, ""]} in condition["$and"]
+        assert (then, otherwise) == (field, "unknown")
 
 
 def test_only_day_and_total_keep_calls_with_no_usage() -> None:
@@ -274,3 +280,100 @@ def test_org_recorded_at_index_is_created_idempotently() -> None:
     assert names.count("org_recorded_at_index") == 2  # same name each time: a no-op in Mongo
     keys = [c.args[0] for c in collection.create_index.call_args_list if c.kwargs["name"] == "org_recorded_at_index"]
     assert keys[0] == [("org_id", 1), ("recorded_at", 1)]
+
+
+# --- usage lines are validated when written ----------------------------------
+
+_GOOD = {"stage": "stt", "processor": "BodhanSTTService#2", "provider": "bodhan",
+         "model": "indic-transcribe", "audio_seconds": 1.5, "events": 1}
+
+
+def _put(usage: Any):
+    return _make_client().put("/api/v1/calls/call-abc-123/metrics", json={"usage": usage})
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {**_GOOD, "model": 5},
+        {**_GOOD, "provider": {"x": 1}},
+        {**_GOOD, "stage": "asr"},
+        {**_GOOD, "stage": None},
+        {**_GOOD, "audio_seconds": -1},
+        {**_GOOD, "audio_seconds": "abc"},
+        {**_GOOD, "audio_seconds": 1e12},
+        {**_GOOD, "characters": -5},
+        {**_GOOD, "prompt_tokens": 2**70},
+        {**_GOOD, "events": -1},
+        "not-a-line",
+        7,
+    ],
+)
+@_patch_metrics_db("app.services.call_metrics_service.get_database")
+@_patch_metrics_db("app.services.call_log_service.get_database")
+def test_a_bad_usage_line_is_rejected_and_nothing_is_stored(
+    _call_log_db: MagicMock, _metrics_db: MagicMock, bad: Any
+) -> None:
+    _CALL_STORE.clear()
+    _METRICS_STORE.clear()
+    _CALL_STORE["call-abc-123"] = _sample_call_doc()
+    assert _put([_GOOD, bad]).status_code == 422
+    assert _METRICS_STORE == {}
+
+
+@_patch_metrics_db("app.services.call_metrics_service.get_database")
+@_patch_metrics_db("app.services.call_log_service.get_database")
+def test_nan_and_infinity_are_rejected_with_422_not_a_server_error(
+    _call_log_db: MagicMock, _metrics_db: MagicMock
+) -> None:
+    from app.auth import verify_api_key
+    from app.main import app as real_app
+    from app.routers import calls
+    from app.utils.validation import validation_error_handler
+    from fastapi.exceptions import RequestValidationError
+
+    # main.py installs the handler; a bare test app needs it too.
+    assert real_app.exception_handlers[RequestValidationError] is validation_error_handler
+    _CALL_STORE.clear()
+    _METRICS_STORE.clear()
+    _CALL_STORE["call-abc-123"] = _sample_call_doc()
+    app = FastAPI()
+    app.include_router(calls.router, prefix="/api/v1")
+    app.add_exception_handler(RequestValidationError, validation_error_handler)
+    app.dependency_overrides[get_current_user] = lambda: {"email": "a@b.c", "org_id": "org-1", "role": "admin"}
+    app.dependency_overrides[verify_api_key] = lambda: True
+    client = TestClient(app)
+    for literal in ("NaN", "Infinity", "-Infinity"):
+        response = client.put(
+            "/api/v1/calls/call-abc-123/metrics",
+            content=f'{{"usage":[{{"stage":"stt","audio_seconds":{literal}}}]}}',
+            headers={"content-type": "application/json"},
+        )
+        assert response.status_code == 422, literal
+        assert "finite" in response.text
+    assert _METRICS_STORE == {}
+
+
+@_patch_metrics_db("app.services.call_metrics_service.get_database")
+@_patch_metrics_db("app.services.call_log_service.get_database")
+def test_too_many_usage_lines_are_rejected(_call_log_db: MagicMock, _metrics_db: MagicMock) -> None:
+    _CALL_STORE.clear()
+    _CALL_STORE["call-abc-123"] = _sample_call_doc()
+    assert _put([_GOOD] * 101).status_code == 422
+
+
+@_patch_metrics_db("app.services.call_metrics_service.get_database")
+@_patch_metrics_db("app.services.call_log_service.get_database")
+def test_a_runtime_line_is_stored_as_sent_and_unknown_keys_are_dropped(
+    _call_log_db: MagicMock, _metrics_db: MagicMock
+) -> None:
+    _CALL_STORE.clear()
+    _METRICS_STORE.clear()
+    _CALL_STORE["call-abc-123"] = _sample_call_doc()
+    llm = {"stage": "llm", "processor": "OpenAILLMService#4", "provider": "openai", "model": "unknown",
+           "prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15,
+           "cache_read_input_tokens": None, "reasoning_tokens": None, "events": 1}
+    assert _put([llm, {**_GOOD, "surprise": "x"}]).status_code == 200
+    stored = _METRICS_STORE["call-abc-123"]["usage"]
+    assert stored[0] == {k: v for k, v in llm.items() if v is not None}
+    assert stored[1] == _GOOD

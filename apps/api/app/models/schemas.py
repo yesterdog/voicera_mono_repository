@@ -841,6 +841,31 @@ class CallLogUpdateRequest(BaseModel):
     call_response: Optional[CallResponse] = None
 
 
+_COUNT_MAX = 10**9  # far above any real call, far below BSON's int64
+
+
+class UsageLine(BaseModel):
+    """One usage line from the runtime: a stage, who served it, and what it used.
+
+    Strict where garbage would hurt the aggregations: stage is one of the three,
+    labels are strings, numbers are finite and not negative. Unknown keys are
+    dropped; absent numbers stay absent (that is "not reported").
+    """
+
+    stage: Literal["stt", "tts", "llm"]
+    processor: Optional[str] = Field(default=None, max_length=200)
+    provider: Optional[str] = Field(default=None, max_length=100)
+    model: Optional[str] = Field(default=None, max_length=200)
+    audio_seconds: Optional[float] = Field(default=None, ge=0, le=10**7, allow_inf_nan=False)
+    characters: Optional[int] = Field(default=None, ge=0, le=_COUNT_MAX)
+    prompt_tokens: Optional[int] = Field(default=None, ge=0, le=_COUNT_MAX)
+    completion_tokens: Optional[int] = Field(default=None, ge=0, le=_COUNT_MAX)
+    total_tokens: Optional[int] = Field(default=None, ge=0, le=_COUNT_MAX)
+    cache_read_input_tokens: Optional[int] = Field(default=None, ge=0, le=_COUNT_MAX)
+    reasoning_tokens: Optional[int] = Field(default=None, ge=0, le=_COUNT_MAX)
+    events: Optional[int] = Field(default=None, ge=0, le=_COUNT_MAX)
+
+
 class CallMetricsBody(BaseModel):
     """Pipeline metrics payload written at call end."""
 
@@ -850,7 +875,7 @@ class CallMetricsBody(BaseModel):
     latencies: dict[str, Any] = Field(default_factory=dict)
     # Per (stage, processor, model) usage lines: STT audio_seconds, TTS
     # characters, LLM token counts. Absent from older runtimes.
-    usage: list[dict[str, Any]] = Field(default_factory=list)
+    usage: list[UsageLine] = Field(default_factory=list, max_length=100)
 
 
 class CallMetricsResponse(BaseModel):

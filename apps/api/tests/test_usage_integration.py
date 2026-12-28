@@ -66,6 +66,13 @@ def db() -> Iterator[Database]:
             _doc("A", "a5", "2026-03-03", []),
             _doc("A", "a6", "2026-03-04", [_stt(600)]),  # outside the range below
             _doc("B", "b1", "2026-03-01", [_stt(9999), _tts(9999), _llm(9999, 9999)]),
+            # Poisoned docs written before validation existed: one bad doc must not
+            # break the org's usage or /metrics.
+            _doc("P", "p1", "2026-03-01", [_stt(60), {**_tts(5), "model": 5}]),
+            _doc("P", "p2", "2026-03-01", [{**_stt(30), "provider": {"x": 1}, "model": ["a"]}]),
+            _doc("P", "p3", "2026-03-01", [{**_stt(1), "audio_seconds": "abc"}, {"stage": 7}]),
+            _doc("P", "p4", "2026-03-01", "garbage"),
+            _doc("P", "p5", "2026-03-01", [1, 2, None]),
             # Docs whose adapter exposed no model name: null, blank, or missing.
             _doc("C", "c1", "2026-03-01", [{**_tts(10), "model": None}]),
             _doc("C", "c2", "2026-03-01", [{**_tts(20), "model": ""}]),
@@ -137,7 +144,7 @@ def test_metrics_snapshot_sums_every_org_from_the_database(db: Database) -> None
     with patch("app.services.usage_metrics.get_database", return_value=db):
         snapshot = fetch_snapshot()
     assert snapshot["names"] == {"A": "Org A", "B": "Org B"}
-    assert snapshot["calls"] == {"A": 6, "B": 1, "C": 3}
+    assert {k: v for k, v in snapshot["calls"].items() if k != "P"} == {"A": 6, "B": 1, "C": 3}
     rows = {(r["org_id"], r["provider"], r["model"]): r for r in snapshot["usage"]}
     stt = rows[("A", "bodhan", "indic-transcribe")]
     assert stt["asr_seconds"] == 60 + 30 + 120 + 600 and stt["asr_lines"] == 4
@@ -156,3 +163,25 @@ def test_a_missing_or_blank_model_is_grouped_as_unknown(usage, db: Database) -> 
     with patch("app.services.usage_metrics.get_database", return_value=db):
         rows = [r for r in fetch_snapshot()["usage"] if r["org_id"] == "C"]
     assert [(r["model"], r["tts_characters"]) for r in rows] == [("unknown", 60)]
+
+
+def test_poisoned_stored_docs_do_not_break_the_usage_endpoint(usage) -> None:
+    totals = usage("P")["totals"]
+    assert totals["calls"] == 5
+    assert totals["asr_seconds"] == 90.0  # the two numeric lines; "abc" is ignored
+    assert totals["tts_characters"] == 5
+    for group_by in ("day", "provider", "model"):
+        assert usage("P", group_by)["groups"]
+    models = {g["key"] for g in usage("P", "model")["groups"]}
+    assert models <= {"indic-transcribe", "indic-speak", "unknown"} and "unknown" in models
+
+
+def test_poisoned_stored_docs_do_not_break_the_metrics_snapshot(db: Database) -> None:
+    from app.services.usage_metrics import fetch_snapshot
+
+    with patch("app.services.usage_metrics.get_database", return_value=db):
+        snapshot = fetch_snapshot()
+    rows = [r for r in snapshot["usage"] if r["org_id"] == "P"]
+    assert sum(r["asr_seconds"] for r in rows) == 90.0
+    assert {r["model"] for r in rows} <= {"indic-transcribe", "indic-speak", "unknown"}
+    assert snapshot["calls"]["P"] == 5

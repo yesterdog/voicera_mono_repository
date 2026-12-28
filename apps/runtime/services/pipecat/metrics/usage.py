@@ -62,14 +62,14 @@ class UsageObserver(BaseObserver):
         for item in frame.data:
             if isinstance(item, TTSUsageMetricsData):
                 self._writer.record_usage(
-                    "tts", item.processor, item.model, characters=int(item.value)
+                    "tts", item.processor, item.model, characters=item.value
                 )
             elif isinstance(item, STTUsageMetricsData):
                 self._writer.record_usage(
                     "stt",
                     item.processor,
                     item.model,
-                    audio_seconds=float(item.value.audio_seconds),
+                    audio_seconds=item.value.audio_seconds,
                 )
             elif isinstance(item, LLMUsageMetricsData):
                 tokens = item.value
@@ -82,9 +82,9 @@ class UsageObserver(BaseObserver):
                 self._writer.record_llm_usage(
                     item.processor,
                     item.model,
-                    prompt_tokens=int(tokens.prompt_tokens),
-                    completion_tokens=int(tokens.completion_tokens),
-                    total_tokens=int(tokens.total_tokens),
+                    prompt_tokens=tokens.prompt_tokens,
+                    completion_tokens=tokens.completion_tokens,
+                    total_tokens=tokens.total_tokens,
                     cache_read_input_tokens=tokens.cache_read_input_tokens,
                     reasoning_tokens=tokens.reasoning_tokens,
                 )

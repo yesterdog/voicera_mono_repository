@@ -40,20 +40,11 @@ from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily
 
 from app.config import settings
 from app.database import get_database
+from app.services.usage_service import MODEL_KEY, PROVIDER_KEY
 
 logger = logging.getLogger(__name__)
 
 _USAGE_LABELS = ["org_id", "org_name", "provider", "model"]
-
-
-# Docs written before the runtime normalised it can hold a null or blank model.
-MODEL_KEY: dict[str, Any] = {
-    "$cond": [
-        {"$gt": [{"$strLenCP": {"$ifNull": ["$usage.model", ""]}}, 0]},
-        "$usage.model",
-        "unknown",
-    ]
-}
 
 
 def _stage_sum(stage: str, field: str) -> dict[str, Any]:
@@ -88,7 +79,7 @@ USAGE_PIPELINE: list[dict[str, Any]] = [
         "$group": {
             "_id": {
                 "org": "$org_id",
-                "provider": {"$ifNull": ["$usage.provider", "unknown"]},
+                "provider": PROVIDER_KEY,
                 "model": MODEL_KEY,
             },
             "asr_seconds": _stage_sum("stt", "audio_seconds"),

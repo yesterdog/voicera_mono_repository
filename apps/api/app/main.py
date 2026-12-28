@@ -7,11 +7,13 @@ from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.database import close_mongo_connection, connect_to_mongo, ping_database
 from app.database_init import initialize_database
+from app.utils.validation import validation_error_handler
 from app.routers import (
     agents,
     auth,
@@ -157,6 +159,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.add_exception_handler(RequestValidationError, validation_error_handler)
 app.include_router(users.router, prefix=settings.API_V1_PREFIX)
 app.include_router(members.router, prefix=settings.API_V1_PREFIX)
 app.include_router(organisations.router, prefix=settings.API_V1_PREFIX)
