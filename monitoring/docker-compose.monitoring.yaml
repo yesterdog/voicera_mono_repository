@@ -1,0 +1,52 @@
+# Prometheus + Grafana for per-organisation usage (ASR minutes, TTS characters, LLM tokens).
+#
+#   cd monitoring
+#   mkdir -p secrets && printf '%s' "$METRICS_TOKEN" > secrets/metrics_token
+#   GRAFANA_ADMIN_PASSWORD=... docker compose -f docker-compose.monitoring.yaml up -d
+#
+# Both UIs listen on 127.0.0.1 only. See README.md.
+name: ${COMPOSE_PROJECT_NAME:-vrmon}
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-400d}
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-19090}:9090"
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      # The API's METRICS_TOKEN, one line, no quotes. Read by Prometheus only.
+      - ${METRICS_TOKEN_FILE:-./secrets/metrics_token}:/etc/prometheus-secrets/metrics_token:ro
+      - prometheus-data:/prometheus
+    extra_hosts:
+      # Lets the container reach an API published on the Docker host (Linux too).
+      - "host.docker.internal:host-gateway"
+
+  grafana:
+    image: grafana/grafana:12.4.9
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-13000}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD (no default is shipped)}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_AUTH_DISABLE_LOGIN_FORM: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/voicera-usage-per-org.json
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+
+volumes:
+  prometheus-data:
+  grafana-data:

@@ -1,0 +1,7 @@
+# The API's address as seen from inside the Prometheus container.
+# host.docker.internal = the machine running the API's published port 8000.
+# For another host, or HTTPS, change the target / add __scheme__.
+- targets: ["host.docker.internal:8000"]
+  labels:
+    # __scheme__: https
+    deployment: voicera

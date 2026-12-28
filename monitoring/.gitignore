@@ -1,0 +1,3 @@
+# The scrape token and local overrides never get committed.
+secrets/
+.env

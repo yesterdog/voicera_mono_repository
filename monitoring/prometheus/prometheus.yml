@@ -1,0 +1,13 @@
+global:
+  scrape_interval: 30s
+  scrape_timeout: 15s
+
+scrape_configs:
+  - job_name: voicera-api
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus-secrets/metrics_token
+    # Where the API is: edit targets.yml (Prometheus re-reads it, no restart).
+    file_sd_configs:
+      - files: [/etc/prometheus/targets.yml]
