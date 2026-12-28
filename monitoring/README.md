@@ -18,9 +18,13 @@ restarts and agree across workers.
    ```bash
    cd monitoring
    mkdir -p secrets && printf '%s' "<the METRICS_TOKEN>" > secrets/metrics_token
-   chmod 644 secrets/metrics_token   # Prometheus runs as an unprivileged user in the container
+   chmod 700 secrets && chmod 600 secrets/metrics_token
    ```
    `secrets/` is git-ignored. Use `METRICS_TOKEN_FILE=/other/path` to keep it elsewhere.
+   `600` works with Docker Desktop. On a Linux host Prometheus runs as an unprivileged user
+   (`nobody`) inside the container and cannot read a `600` file owned by you: use
+   `chmod 644 secrets/metrics_token` there. The `700` directory still keeps other users of the
+   host away from it, and the file stays out of git.
 3. Point Prometheus at the API in `prometheus/targets.yml` (default
    `host.docker.internal:8000`, the API's published port; edited live, no restart).
 4. Start:
@@ -33,14 +37,14 @@ restarts and agree across workers.
 
 ## Dashboard: "VoicERA usage per organisation"
 
-Variables: **Organisation**, **Provider**, **Model** (multi-select, default All). Time range
+Variables: **Organisation** (listed by name, filtered and grouped by `org_id`, so two organisations with the same name stay separate and a rename does not split history), **Provider**, **Model** (multi-select, default All). Time range
 default 30 days.
 
 | Panel | Shows |
 |---|---|
 | ASR minutes / TTS characters / LLM tokens / Calls (stats) | Totals over the selected time range (`increase(...[$__range])`). LLM tokens reads "not reported" when no provider returned usage. Calls ignores provider/model. |
 | Prometheus scrape, Usage data freshness | Whether `/metrics` is reachable, and whether the API is serving stale numbers because its database refresh failed. |
-| ASR minutes per day, TTS characters per day, Calls per day | One stacked bar per day per organisation (`increase(...[1d])`, UTC). A bar dated D is the usage in the 24 h up to D. |
+| ASR minutes per day, TTS characters per day, Calls per day | One stacked bar per day per organisation (`increase(...[1d])`, UTC). A bar dated D is the usage in the 24 h up to midnight D, so a day appears once it has ended: today is in the stats and the table, not yet in the bars. |
 | LLM tokens per day | Prompt vs completion. Empty ("not reported") when no series exists. |
 | Usage per org over the selected range | One row per organisation: ASR minutes, TTS characters, LLM tokens, calls. An empty cell means not reported. |
 
@@ -52,7 +56,7 @@ default 30 days.
   no series: "not reported" is never shown as 0.
 - **Cardinality:** orgs × provider × model per metric (50 orgs × 3 providers × 2 models is a
   few hundred series each). Labels carry no transcripts, phone numbers, call ids or user names.
-  Renaming an organisation starts a new `org_name` series.
+  Renaming an organisation starts a new `org_name` series; the dashboard keys on `org_id` and only borrows the current name for display, so for the few minutes (Prometheus' 5 min staleness) when both names exist, the name lookup in the per-day panels and the table can show an error until the old series expires.
 - **`increase()` is approximate:** it extrapolates to the range edges and ignores the first
   sample of a new series, so the very first usage of a new org/provider/model appears only once
   it changes again. Use the API (`GET /api/v1/usage`) for exact per-day figures.

@@ -26,12 +26,8 @@
           "type": "prometheus",
           "uid": "voicera-prometheus"
         },
-        "query": {
-          "query": "label_values(voicera_calls_total, org_name)",
-          "refId": "var-org",
-          "qryType": 1
-        },
-        "definition": "label_values(voicera_calls_total, org_name)",
+        "query": "query_result(max by (org_id, org_name) (voicera_calls_total))",
+        "definition": "query_result(max by (org_id, org_name) (voicera_calls_total))",
         "refresh": 2,
         "sort": 1,
         "multi": true,
@@ -47,7 +43,7 @@
           ]
         },
         "options": [],
-        "regex": ""
+        "regex": "/org_id=\"(?<value>[^\"]*)\",\\s*org_name=\"(?<text>[^\"]*)\"/"
       },
       {
         "name": "provider",
@@ -57,12 +53,8 @@
           "type": "prometheus",
           "uid": "voicera-prometheus"
         },
-        "query": {
-          "query": "label_values({__name__=~\"voicera_usage_.*_total\", org_name=~\"$org\"}, provider)",
-          "refId": "var-provider",
-          "qryType": 1
-        },
-        "definition": "label_values({__name__=~\"voicera_usage_.*_total\", org_name=~\"$org\"}, provider)",
+        "query": "label_values({__name__=~\"voicera_usage_.*_total\", org_id=~\"$org\"}, provider)",
+        "definition": "label_values({__name__=~\"voicera_usage_.*_total\", org_id=~\"$org\"}, provider)",
         "refresh": 2,
         "sort": 1,
         "multi": true,
@@ -88,12 +80,8 @@
           "type": "prometheus",
           "uid": "voicera-prometheus"
         },
-        "query": {
-          "query": "label_values({__name__=~\"voicera_usage_.*_total\", org_name=~\"$org\", provider=~\"$provider\"}, model)",
-          "refId": "var-model",
-          "qryType": 1
-        },
-        "definition": "label_values({__name__=~\"voicera_usage_.*_total\", org_name=~\"$org\", provider=~\"$provider\"}, model)",
+        "query": "label_values({__name__=~\"voicera_usage_.*_total\", org_id=~\"$org\", provider=~\"$provider\"}, model)",
+        "definition": "label_values({__name__=~\"voicera_usage_.*_total\", org_id=~\"$org\", provider=~\"$provider\"}, model)",
         "refresh": 2,
         "sort": 1,
         "multi": true,
@@ -152,7 +140,7 @@
             "type": "prometheus",
             "uid": "voicera-prometheus"
           },
-          "expr": "sum(increase(voicera_usage_asr_seconds_total{org_name=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[$__range])) / 60",
+          "expr": "sum(increase(voicera_usage_asr_seconds_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[$__range])) / 60",
           "refId": "A",
           "legendFormat": "",
           "instant": true,
@@ -217,7 +205,7 @@
             "type": "prometheus",
             "uid": "voicera-prometheus"
           },
-          "expr": "sum(increase(voicera_usage_tts_characters_total{org_name=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[$__range]))",
+          "expr": "sum(increase(voicera_usage_tts_characters_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[$__range]))",
           "refId": "A",
           "legendFormat": "",
           "instant": true,
@@ -281,7 +269,7 @@
             "type": "prometheus",
             "uid": "voicera-prometheus"
           },
-          "expr": "sum(increase(voicera_usage_llm_tokens_total{org_name=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[$__range]))",
+          "expr": "sum(increase(voicera_usage_llm_tokens_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[$__range]))",
           "refId": "A",
           "legendFormat": "",
           "instant": true,
@@ -345,7 +333,7 @@
             "type": "prometheus",
             "uid": "voicera-prometheus"
           },
-          "expr": "sum(increase(voicera_calls_total{org_name=~\"$org\"}[$__range]))",
+          "expr": "sum(increase(voicera_calls_total{org_id=~\"$org\"}[$__range]))",
           "refId": "A",
           "legendFormat": "",
           "instant": true,
@@ -556,7 +544,7 @@
     },
     {
       "type": "row",
-      "title": "Per day (one bar = usage in the 24 h up to that date, UTC)",
+      "title": "Per day (one bar = usage in the 24 h up to that UTC midnight; today appears after midnight)",
       "id": 8,
       "collapsed": false,
       "gridPos": {
@@ -589,9 +577,9 @@
             "type": "prometheus",
             "uid": "voicera-prometheus"
           },
-          "expr": "sum by (org_name) (increase(voicera_usage_asr_seconds_total{org_name=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[1d])) / 60",
+          "expr": "(sum by (org_id) (increase(voicera_usage_asr_seconds_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[1d])) / 60) * on (org_id) group_left (org_name) (max by (org_id, org_name) (voicera_calls_total) * 0 + 1)",
           "refId": "A",
-          "legendFormat": "{{org_name}}",
+          "legendFormat": "{{org_name}} ({{org_id}})",
           "instant": false,
           "range": true,
           "format": "time_series",
@@ -657,9 +645,9 @@
             "type": "prometheus",
             "uid": "voicera-prometheus"
           },
-          "expr": "sum by (org_name) (increase(voicera_usage_tts_characters_total{org_name=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[1d]))",
+          "expr": "(sum by (org_id) (increase(voicera_usage_tts_characters_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[1d]))) * on (org_id) group_left (org_name) (max by (org_id, org_name) (voicera_calls_total) * 0 + 1)",
           "refId": "A",
-          "legendFormat": "{{org_name}}",
+          "legendFormat": "{{org_name}} ({{org_id}})",
           "instant": false,
           "range": true,
           "format": "time_series",
@@ -725,7 +713,7 @@
             "type": "prometheus",
             "uid": "voicera-prometheus"
           },
-          "expr": "sum by (kind) (increase(voicera_usage_llm_tokens_total{org_name=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[1d]))",
+          "expr": "sum by (kind) (increase(voicera_usage_llm_tokens_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[1d]))",
           "refId": "A",
           "legendFormat": "{{kind}}",
           "instant": false,
@@ -793,9 +781,9 @@
             "type": "prometheus",
             "uid": "voicera-prometheus"
           },
-          "expr": "sum by (org_name) (increase(voicera_calls_total{org_name=~\"$org\"}[1d]))",
+          "expr": "(sum by (org_id) (increase(voicera_calls_total{org_id=~\"$org\"}[1d]))) * on (org_id) group_left (org_name) (max by (org_id, org_name) (voicera_calls_total) * 0 + 1)",
           "refId": "A",
-          "legendFormat": "{{org_name}}",
+          "legendFormat": "{{org_name}} ({{org_id}})",
           "instant": false,
           "range": true,
           "format": "time_series",
@@ -873,7 +861,7 @@
             "type": "prometheus",
             "uid": "voicera-prometheus"
           },
-          "expr": "sum by (org_name) (increase(voicera_usage_asr_seconds_total{org_name=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[$__range]) / 60)",
+          "expr": "(sum by (org_id) (increase(voicera_usage_asr_seconds_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[$__range]) / 60)) * on (org_id) group_left (org_name) (max by (org_id, org_name) (voicera_calls_total) * 0 + 1)",
           "refId": "A",
           "legendFormat": "",
           "instant": true,
@@ -886,7 +874,7 @@
             "type": "prometheus",
             "uid": "voicera-prometheus"
           },
-          "expr": "sum by (org_name) (increase(voicera_usage_tts_characters_total{org_name=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[$__range]))",
+          "expr": "sum by (org_id) (increase(voicera_usage_tts_characters_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[$__range]))",
           "refId": "B",
           "legendFormat": "",
           "instant": true,
@@ -899,7 +887,7 @@
             "type": "prometheus",
             "uid": "voicera-prometheus"
           },
-          "expr": "sum by (org_name) (increase(voicera_usage_llm_tokens_total{org_name=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[$__range]))",
+          "expr": "sum by (org_id) (increase(voicera_usage_llm_tokens_total{org_id=~\"$org\",provider=~\"$provider\",model=~\"$model\"}[$__range]))",
           "refId": "C",
           "legendFormat": "",
           "instant": true,
@@ -912,7 +900,7 @@
             "type": "prometheus",
             "uid": "voicera-prometheus"
           },
-          "expr": "sum by (org_name) (increase(voicera_calls_total{org_name=~\"$org\"}[$__range]))",
+          "expr": "sum by (org_id) (increase(voicera_calls_total{org_id=~\"$org\"}[$__range]))",
           "refId": "D",
           "legendFormat": "",
           "instant": true,
@@ -925,7 +913,7 @@
         {
           "id": "joinByField",
           "options": {
-            "byField": "org_name",
+            "byField": "org_id",
             "mode": "outer"
           }
         },
@@ -941,6 +929,7 @@
               "Time 5": true
             },
             "renameByName": {
+              "org_id": "Org ID",
               "org_name": "Organisation",
               "Value #A": "ASR minutes",
               "Value #B": "TTS characters",
@@ -949,10 +938,11 @@
             },
             "indexByName": {
               "Organisation": 0,
-              "ASR minutes": 1,
-              "TTS characters": 2,
-              "LLM tokens": 3,
-              "Calls": 4
+              "Org ID": 1,
+              "ASR minutes": 2,
+              "TTS characters": 3,
+              "LLM tokens": 4,
+              "Calls": 5
             }
           }
         },
