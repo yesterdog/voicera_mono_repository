@@ -166,3 +166,15 @@ def test_provider_is_the_class_name_without_its_role_suffix() -> None:
     assert _provider_of("BodhanSTTService#2") == "bodhan"
     assert _provider_of("BodhanTTSService#3") == "bodhan"
     assert _provider_of("") == "unknown"
+
+
+def test_a_service_without_a_model_name_is_recorded_as_unknown() -> None:
+    # Pipecat reports the model its service exposes; some adapters expose none.
+    writer = _writer()
+    observer = UsageObserver(writer)
+    _push(observer, MetricsFrame(data=[TTSUsageMetricsData(processor="BodhanTTSService#3", model=None, value=40)]))
+    _push(observer, MetricsFrame(data=[TTSUsageMetricsData(processor="BodhanTTSService#3", model="", value=2)]))
+    _push(observer, MetricsFrame(data=[TTSUsageMetricsData(processor="BodhanTTSService#3", model="  ", value=3)]))
+    (line,) = writer.to_dict()["usage"]
+    assert line["model"] == "unknown"
+    assert line["characters"] == 45

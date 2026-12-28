@@ -66,6 +66,10 @@ def db() -> Iterator[Database]:
             _doc("A", "a5", "2026-03-03", []),
             _doc("A", "a6", "2026-03-04", [_stt(600)]),  # outside the range below
             _doc("B", "b1", "2026-03-01", [_stt(9999), _tts(9999), _llm(9999, 9999)]),
+            # Docs whose adapter exposed no model name: null, blank, or missing.
+            _doc("C", "c1", "2026-03-01", [{**_tts(10), "model": None}]),
+            _doc("C", "c2", "2026-03-01", [{**_tts(20), "model": ""}]),
+            _doc("C", "c3", "2026-03-01", [{k: v for k, v in _tts(30).items() if k != "model"}]),
         ]
     )
     try:
@@ -133,7 +137,7 @@ def test_metrics_snapshot_sums_every_org_from_the_database(db: Database) -> None
     with patch("app.services.usage_metrics.get_database", return_value=db):
         snapshot = fetch_snapshot()
     assert snapshot["names"] == {"A": "Org A", "B": "Org B"}
-    assert snapshot["calls"] == {"A": 6, "B": 1}
+    assert snapshot["calls"] == {"A": 6, "B": 1, "C": 3}
     rows = {(r["org_id"], r["provider"], r["model"]): r for r in snapshot["usage"]}
     stt = rows[("A", "bodhan", "indic-transcribe")]
     assert stt["asr_seconds"] == 60 + 30 + 120 + 600 and stt["asr_lines"] == 4
@@ -141,3 +145,14 @@ def test_metrics_snapshot_sums_every_org_from_the_database(db: Database) -> None
     assert rows[("A", "openai", "gemma-4")]["llm_prompt_tokens"] == 1000
     assert rows[("A", "openai", "gemma-4")]["tts_lines"] == 0
     assert rows[("B", "bodhan", "indic-speak")]["tts_characters"] == 9999
+
+
+def test_a_missing_or_blank_model_is_grouped_as_unknown(usage, db: Database) -> None:
+    models = {g["key"]: g for g in usage("C", "model")["groups"]}
+    assert list(models) == ["unknown"]
+    assert models["unknown"]["tts_characters"] == 60 and models["unknown"]["calls"] == 3
+    from app.services.usage_metrics import fetch_snapshot
+
+    with patch("app.services.usage_metrics.get_database", return_value=db):
+        rows = [r for r in fetch_snapshot()["usage"] if r["org_id"] == "C"]
+    assert [(r["model"], r["tts_characters"]) for r in rows] == [("unknown", 60)]

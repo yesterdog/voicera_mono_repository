@@ -140,6 +140,20 @@ def test_a_stage_nobody_reported_has_no_series(setup) -> None:
     assert not any(n == "voicera_usage_tts_characters_total" and dict(l)["org_id"] == "org-2" for n, l in samples)
 
 
+def test_a_model_the_adapter_never_named_is_labelled_unknown(setup) -> None:
+    client, _, behaviour, _ = setup
+    behaviour["snapshot"] = {
+        "names": {"org-1": "Acme"},
+        "usage": [{"org_id": "org-1", "provider": "bodhan", "model": "unknown",
+                   "asr_seconds": 0, "asr_lines": 0, "tts_characters": 462, "tts_lines": 1,
+                   "llm_prompt_tokens": 0, "llm_completion_tokens": 0, "llm_lines": 0}],
+        "calls": {"org-1": 1},
+    }
+    samples = _samples(_get(client).text)
+    key = _key("voicera_usage_tts_characters_total", org_id="org-1", org_name="Acme", provider="bodhan", model="unknown")
+    assert samples[key] == 462
+
+
 def test_no_identifying_labels(setup) -> None:
     client, *_ = setup
     text = _get(client).text

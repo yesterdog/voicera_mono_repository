@@ -38,6 +38,16 @@ logger = logging.getLogger(__name__)
 _USAGE_LABELS = ["org_id", "org_name", "provider", "model"]
 
 
+# Docs written before the runtime normalised it can hold a null or blank model.
+MODEL_KEY: dict[str, Any] = {
+    "$cond": [
+        {"$gt": [{"$strLenCP": {"$ifNull": ["$usage.model", ""]}}, 0]},
+        "$usage.model",
+        "unknown",
+    ]
+}
+
+
 def _stage_sum(stage: str, field: str) -> dict[str, Any]:
     return {
         "$sum": {
@@ -57,7 +67,7 @@ USAGE_PIPELINE: list[dict[str, Any]] = [
             "_id": {
                 "org": "$org_id",
                 "provider": {"$ifNull": ["$usage.provider", "unknown"]},
-                "model": {"$ifNull": ["$usage.model", "unknown"]},
+                "model": MODEL_KEY,
             },
             "asr_seconds": _stage_sum("stt", "audio_seconds"),
             "tts_characters": _stage_sum("tts", "characters"),

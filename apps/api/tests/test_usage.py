@@ -188,9 +188,21 @@ def test_group_by_changes_the_group_key(aggregate, group_by: str) -> None:
     expected = {
         "day": {"$substr": ["$recorded_at", 0, 10]},
         "provider": "$usage.provider",
-        "model": {"$ifNull": ["$usage.model", "unknown"]},
+        "model": usage_service.MODEL_KEY,
     }[group_by]
     assert key == expected
+
+
+def test_unknown_model_group_is_shown_as_unknown(aggregate) -> None:
+    state, _ = aggregate
+    state["groups"] = [_row("unknown", asr_lines=0, asr_seconds=0, llm_lines=0)]
+    group = _client().get("/api/v1/usage?group_by=model").json()["groups"][0]
+    assert group["key"] == "unknown" and group["tts_characters"] == 500
+
+
+def test_the_model_key_maps_null_and_blank_to_unknown() -> None:
+    assert usage_service.MODEL_KEY["$cond"][2] == "unknown"
+    assert usage_service.MODEL_KEY["$cond"][1] == "$usage.model"
 
 
 def test_only_day_and_total_keep_calls_with_no_usage() -> None:

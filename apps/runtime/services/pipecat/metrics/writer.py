@@ -46,6 +46,11 @@ def _provider_of(processor: str) -> str:
     return base.lower() or "unknown"
 
 
+def _model_of(model: str | None) -> str:
+    """A service that exposes no model name (Pipecat passes ``None`` or "") is "unknown"."""
+    return (model or "").strip() or "unknown"
+
+
 class CallMetricsWriter:
     """Accumulate pipeline metrics in memory and persist once when the call ends."""
 
@@ -130,6 +135,7 @@ class CallMetricsWriter:
         audio_seconds: float = 0.0,
     ) -> None:
         """Add usage units: TTS ``characters`` or STT ``audio_seconds``."""
+        model = _model_of(model)
         line = self._usage.setdefault(
             (stage, processor, model),
             {
@@ -164,6 +170,7 @@ class CallMetricsWriter:
         ``cache_read_input_tokens`` and ``reasoning_tokens`` are breakdowns that
         stay ``None`` on the line until a provider reports them.
         """
+        model = _model_of(model)
         line = self._usage.setdefault(
             ("llm", processor, model),
             {

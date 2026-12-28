@@ -122,23 +122,12 @@ class BodhanSTTService(OpenAIRealtimeSTTService):
 
         Nothing is sent until the session is configured; until then the newest
         ``MAX_PRE_SESSION_MS`` of audio is kept and goes out first.
-
-        Usage metering: Pipecat adds a frame's seconds to the usage total before
-        ``run_stt`` is called, i.e. before this hold. Audio dropped here is taken
-        back out so the total means "audio handed to Bodhan". (The unsent tail
-        cleared on disconnect is not adjusted: Pipecat flushes the usage total in
-        ``stop()`` before the disconnect, and the tail is under 160 ms.)
         """
         self._tx_buf.extend(audio)
         if not self._session_ready:
             cap = MAX_PRE_SESSION_MS * (self.sample_rate or 16000) // 1000 * 2
             if len(self._tx_buf) > cap:
-                dropped = len(self._tx_buf) - cap
-                del self._tx_buf[:dropped]
-                rate = self.sample_rate or 16000
-                self._stt_usage_pending_seconds = max(
-                    0.0, self._stt_usage_pending_seconds - dropped / (rate * 2)
-                )
+                del self._tx_buf[: len(self._tx_buf) - cap]
             return
         if len(self._tx_buf) >= self._chunk_bytes():
             await self._flush_audio()

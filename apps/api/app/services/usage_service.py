@@ -32,6 +32,16 @@ _SUMS: dict[str, Any] = {
 _COUNTS = {"asr_lines": "stt", "tts_lines": "tts", "llm_lines": "llm"}
 
 
+# Docs written before the runtime normalised it can hold a null or blank model.
+MODEL_KEY: dict[str, Any] = {
+    "$cond": [
+        {"$gt": [{"$strLenCP": {"$ifNull": ["$usage.model", ""]}}, 0]},
+        "$usage.model",
+        "unknown",
+    ]
+}
+
+
 def _stage_is(stage: str) -> dict[str, Any]:
     return {"$eq": ["$usage.stage", stage]}
 
@@ -68,7 +78,7 @@ def build_pipeline(
     keys: dict[str, Any] = {
         "day": {"$substr": ["$recorded_at", 0, 10]},
         "provider": "$usage.provider",
-        "model": {"$ifNull": ["$usage.model", "unknown"]},
+        "model": MODEL_KEY,
         "total": "all",
     }
     keep_empty = group_by in ("day", "total")
