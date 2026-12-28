@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.auth import get_current_user
 from app.models.schemas import UsageResponse
-from app.services.usage_service import MAX_RANGE_DAYS, GroupBy, get_usage
+from app.services.usage_service import MAX_RANGE_DAYS, GroupBy, get_usage, range_bounds
 
 router = APIRouter(prefix="/usage", tags=["usage"])
 
@@ -27,7 +27,7 @@ def _require_active_org(current_user: dict[str, Any]) -> str:
 
 
 @router.get("", response_model=UsageResponse, response_model_by_alias=True)
-async def get_org_usage(
+def get_org_usage(  # plain def: FastAPI runs it in a thread, so Mongo cannot block the event loop
     from_: date | None = Query(
         default=None, alias="from", description="First day (YYYY-MM-DD, UTC). Default: 29 days before `to`."
     ),
@@ -37,10 +37,22 @@ async def get_org_usage(
     group_by: GroupBy = Query(default="day"),
     current_user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
-    """Usage of the caller's organisation (taken from the token, never a parameter)."""
+    """Usage of the caller's organisation (taken from the token, never a parameter).
+
+    ``calls`` counts calls with metrics. In the ``provider`` and ``model`` views a call
+    that used several providers/models is counted in each of them, so the groups'
+    ``calls`` can add up to more than ``totals.calls``.
+    """
     org_id = _require_active_org(current_user)
-    end = to or datetime.now(timezone.utc).date()
-    start = from_ or end - timedelta(days=DEFAULT_RANGE_DAYS - 1)
+    try:
+        end = to or datetime.now(timezone.utc).date()
+        start = from_ or end - timedelta(days=DEFAULT_RANGE_DAYS - 1)
+        range_bounds(start, end)  # raises past the calendar's ends (0001-01-01, 9999-12-31)
+    except OverflowError:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Dates must be between 0001-01-02 and 9999-12-30",
+        ) from None
     if start > end:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

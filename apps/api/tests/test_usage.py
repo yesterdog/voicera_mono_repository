@@ -174,6 +174,8 @@ def test_default_range_is_the_last_30_days_ending_today(aggregate) -> None:
         "from=2026-03-05&to=2026-03-01",
         "from=2024-01-01&to=2026-03-01",
         "group_by=org",
+        "to=9999-12-31",
+        "from=9999-12-31&to=9999-12-31",
     ],
 )
 def test_bad_parameters_are_422(aggregate, query: str) -> None:
@@ -213,7 +215,7 @@ def test_label_keys_never_call_a_string_function_on_unchecked_input() -> None:
 
 def test_only_day_and_total_keep_calls_with_no_usage() -> None:
     kept = {
-        g: usage_service.build_pipeline("o", date(2026, 3, 1), date(2026, 3, 1), g)[1]["$unwind"][
+        g: usage_service.build_pipeline("o", date(2026, 3, 1), date(2026, 3, 1), g)[2]["$unwind"][
             "preserveNullAndEmptyArrays"
         ]
         for g in ("day", "provider", "model", "total")
@@ -377,3 +379,22 @@ def test_a_runtime_line_is_stored_as_sent_and_unknown_keys_are_dropped(
     stored = _METRICS_STORE["call-abc-123"]["usage"]
     assert stored[0] == {k: v for k, v in llm.items() if v is not None}
     assert stored[1] == _GOOD
+
+
+def test_the_earliest_day_with_the_default_range_is_422_not_a_server_error(aggregate) -> None:
+    # 29 days before 0001-01-01 does not exist.
+    assert _client().get("/api/v1/usage?to=0001-01-01").status_code == 422
+
+
+def test_the_handler_is_a_plain_function_so_the_blocking_aggregation_runs_in_a_thread() -> None:
+    import inspect
+
+    assert not inspect.iscoroutinefunction(usage.get_org_usage)
+
+
+def test_the_scan_reads_only_what_it_sums() -> None:
+    pipeline = usage_service.build_pipeline("o", date(2026, 3, 1), date(2026, 3, 2), "day")
+    assert "$match" in pipeline[0] and pipeline[0]["$match"]["org_id"] == "o"
+    projected = pipeline[1]["$project"]
+    assert not {"turns", "latencies", "transport", "summary"} & set(projected)
+    assert {"call_id", "recorded_at", "usage.stage"} <= set(projected)

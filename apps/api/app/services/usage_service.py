@@ -97,6 +97,22 @@ def build_pipeline(
     pipeline: list[dict[str, Any]] = [
         # org_id always comes from the caller's token, never from a request field.
         {"$match": {"org_id": org_id, "recorded_at": {"$gte": lower, "$lt": upper}}},
+        # Never read the large turns / latencies arrays.
+        {
+            "$project": {
+                "_id": 0,
+                "call_id": 1,
+                "recorded_at": 1,
+                "usage.stage": 1,
+                "usage.provider": 1,
+                "usage.model": 1,
+                "usage.audio_seconds": 1,
+                "usage.characters": 1,
+                "usage.prompt_tokens": 1,
+                "usage.completion_tokens": 1,
+                "usage.total_tokens": 1,
+            }
+        },
         {"$unwind": {"path": "$usage", "preserveNullAndEmptyArrays": keep_empty}},
     ]
     per_call: dict[str, Any] = {"_id": {"k": keys[group_by], "c": "$call_id"}}
