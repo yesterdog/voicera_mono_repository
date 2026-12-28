@@ -50,8 +50,11 @@ class Settings(BaseSettings):
 
     # GET /metrics (Prometheus). Unset = the endpoint does not exist (404).
     METRICS_TOKEN: str = ""
-    # Seconds a /metrics aggregation is reused, so frequent scrapes cannot hammer the DB.
-    METRICS_CACHE_SECS: float = 30.0
+    # Seconds a /metrics aggregation is reused. 0 (default) = computed on every
+    # scrape. Above 0 each API worker keeps its own copy, so a scrape that lands
+    # on a worker with an older copy can show a smaller counter than the one
+    # before it, which Prometheus reads as a counter reset (and rate() inflates).
+    METRICS_CACHE_SECS: float = 0.0
 
     INTERNAL_API_KEY: str = ""
     PROVIDER_AUTH_ENCRYPTION_KEY: str = Field(

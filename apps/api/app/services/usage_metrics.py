@@ -14,9 +14,17 @@ labels carry no transcripts, phone numbers, call ids or user names. A stage that
 nobody reported has no series at all, which is "not reported", not zero. Renaming
 an organisation starts a new ``org_name`` series; use ``org_id`` to join history.
 
-The counters are sums over every stored call, computed at scrape time, so they
-survive restarts and are identical across API workers. They can fall if call
-records are deleted, which Prometheus reads as a counter reset.
+The counters are sums over every stored call, computed from the database on every
+scrape (``METRICS_CACHE_SECS`` = 0, the default), so they survive restarts and
+every API worker reports the same value. They can fall if call records are
+deleted, which Prometheus reads as a counter reset.
+
+``METRICS_CACHE_SECS`` > 0 reuses one aggregation per worker for that long. Each
+worker has its own copy, so consecutive scrapes landing on different workers can
+see a smaller value than before; Prometheus then counts a reset and rate() /
+increase() over-report. Only enable it on a single worker. With the cache off,
+the aggregation reads only the fields it sums (a ``$project`` first), never the
+turn and latency arrays.
 """
 
 from __future__ import annotations
@@ -61,6 +69,20 @@ def _stage_lines(stage: str) -> dict[str, Any]:
 
 
 USAGE_PIPELINE: list[dict[str, Any]] = [
+    # Keep the large turns/latencies arrays out of the scan.
+    {
+        "$project": {
+            "_id": 0,
+            "org_id": 1,
+            "usage.stage": 1,
+            "usage.provider": 1,
+            "usage.model": 1,
+            "usage.audio_seconds": 1,
+            "usage.characters": 1,
+            "usage.prompt_tokens": 1,
+            "usage.completion_tokens": 1,
+        }
+    },
     {"$unwind": "$usage"},
     {
         "$group": {
@@ -80,6 +102,7 @@ USAGE_PIPELINE: list[dict[str, Any]] = [
     },
 ]
 CALLS_PIPELINE: list[dict[str, Any]] = [
+    {"$project": {"_id": 0, "org_id": 1}},
     {"$group": {"_id": "$org_id", "calls": {"$sum": 1}}}
 ]
 
@@ -105,7 +128,14 @@ def fetch_snapshot() -> dict[str, Any]:
 
 
 class UsageCollector:
-    """Prometheus collector with a time-limited cache over :func:`fetch_snapshot`."""
+    """Prometheus collector over :func:`fetch_snapshot`.
+
+    With ``ttl`` 0 nothing is kept between scrapes: each one reads the database,
+    and a failed read emits only ``voicera_usage_stale`` = 1 (no counters, so no
+    value that another worker may already have passed). With ``ttl`` > 0 one
+    snapshot is reused for that long and, on an error, the last good one is
+    served; see the module docstring for why that can make counters dip.
+    """
 
     def __init__(
         self,
@@ -124,7 +154,14 @@ class UsageCollector:
     def _current(self) -> tuple[dict[str, Any] | None, bool]:
         with self._lock:
             now = self._clock()
-            if self._snapshot is not None and now - self._fetched_at < self._ttl():
+            ttl = self._ttl()
+            if ttl <= 0:
+                try:
+                    return self._fetch(), False
+                except Exception:  # never fail a scrape; say the data is missing
+                    logger.exception("Usage metrics refresh failed; emitting no counters")
+                    return None, True
+            if self._snapshot is not None and now - self._fetched_at < ttl:
                 return self._snapshot, self._stale
             try:
                 self._snapshot = self._fetch()
@@ -140,7 +177,7 @@ class UsageCollector:
         snapshot, stale = self._current()
         stale_gauge = GaugeMetricFamily(
             "voicera_usage_stale",
-            "1 while the last refresh from the database failed and old values are served",
+            "1 while the last refresh from the database failed (old values, or none, are served)",
         )
         stale_gauge.add_metric([], 1.0 if stale else 0.0)
         if snapshot is None:

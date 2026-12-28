@@ -211,3 +211,75 @@ def test_a_database_error_with_nothing_cached_still_answers(setup) -> None:
     assert response.status_code == 200
     assert "voicera_usage_stale 1.0" in response.text
     assert "voicera_calls_total" not in response.text
+
+
+# --- cache off by default: exact values across API workers --------------------
+
+
+def test_the_cache_is_off_by_default() -> None:
+    from app.config import Settings
+
+    assert Settings.model_fields["METRICS_CACHE_SECS"].default == 0
+
+
+def test_with_no_cache_every_scrape_reads_the_database() -> None:
+    fetches: list[int] = []
+
+    def fetch() -> dict:
+        fetches.append(1)
+        return _snapshot()
+
+    registry = make_registry(UsageCollector(fetch=fetch, ttl=lambda: 0.0, clock=_Clock()))
+    for _ in range(3):
+        metrics.generate_latest(registry)
+    assert len(fetches) == 3
+
+
+def test_two_workers_never_emit_a_smaller_value_for_a_series() -> None:
+    """Each worker has its own collector; with no cache they all read the same truth."""
+    truth = {"calls": {"org-1": 1}, "usage": [], "names": {"org-1": "Acme"}}
+
+    def snapshot() -> dict:
+        return {**truth, "calls": dict(truth["calls"])}
+
+    clock = _Clock()
+    workers = [
+        make_registry(UsageCollector(fetch=snapshot, ttl=lambda: 0.0, clock=clock)) for _ in range(4)
+    ]
+    key = _key("voicera_calls_total", org_id="org-1", org_name="Acme")
+    last = 0.0
+    for scrape in range(40):
+        truth["calls"]["org-1"] += 1  # a call finishes between scrapes
+        clock.now += 5.0  # well inside what used to be the 30 s cache window
+        worker = workers[scrape % len(workers)]  # a load balancer rotating workers
+        value = _samples(metrics.generate_latest(worker).decode())[key]
+        assert value >= last
+        last = value
+    assert last == 41
+
+
+def test_with_no_cache_a_database_error_emits_no_counters_only_the_stale_flag() -> None:
+    state = {"fail": False}
+
+    def fetch() -> dict:
+        if state["fail"]:
+            raise RuntimeError("db down")
+        return _snapshot()
+
+    registry = make_registry(UsageCollector(fetch=fetch, ttl=lambda: 0.0, clock=_Clock()))
+    assert _samples(metrics.generate_latest(registry).decode())[_key("voicera_usage_stale")] == 0
+    state["fail"] = True
+    samples = _samples(metrics.generate_latest(registry).decode())
+    # No old numbers are replayed (another worker may already be ahead of them).
+    assert list(samples) == [_key("voicera_usage_stale")]
+    assert samples[_key("voicera_usage_stale")] == 1
+
+
+def test_the_aggregation_reads_only_the_fields_it_needs() -> None:
+    from app.services.usage_metrics import CALLS_PIPELINE, USAGE_PIPELINE
+
+    for pipeline in (USAGE_PIPELINE, CALLS_PIPELINE):
+        stage = pipeline[0]
+        assert "$project" in stage  # before anything else touches a document
+        assert not {"turns", "latencies", "transport", "summary"} & set(stage["$project"])
+    assert USAGE_PIPELINE[0]["$project"]["org_id"] == 1

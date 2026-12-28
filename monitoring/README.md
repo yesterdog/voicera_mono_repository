@@ -58,4 +58,7 @@ default 30 days.
   it changes again. Use the API (`GET /api/v1/usage`) for exact per-day figures.
 - **What ASR minutes means:** audio seconds submitted to the STT service (silence included),
   counted by the runtime when the audio is handed over, not as measured by the provider.
-- Scrape interval is 30 s; the API caches its aggregation for `METRICS_CACHE_SECS` (30 s).
+- Scrape interval is 30 s. The API sums the database on every scrape (`METRICS_CACHE_SECS=0`),
+  so all API workers report the same value. Do not raise `METRICS_CACHE_SECS` with several
+  workers: each keeps its own cache, counters can then dip between scrapes and Prometheus
+  reads that as a reset.
