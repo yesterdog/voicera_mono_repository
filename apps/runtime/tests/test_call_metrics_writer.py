@@ -32,7 +32,8 @@ def test_writer_summary_aggregates_turns_and_latencies() -> None:
     writer.record_turn_ended(2, 8.0, True)
 
     payload = writer.to_dict()
-    assert set(payload.keys()) == {"summary", "transport", "turns", "latencies"}
+    assert set(payload.keys()) == {"summary", "transport", "turns", "latencies", "usage"}
+    assert payload["usage"] == []
     assert payload["summary"]["turn_count"] == 2
     assert payload["summary"]["interrupted_turn_count"] == 1
     assert payload["summary"]["user_bot_latency_avg_secs"] == 1.5

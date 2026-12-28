@@ -37,7 +37,7 @@ _AUDIO_BLIND: tuple[type, ...] = (
     UserBotLatencyObserver,
     StartupTimingObserver,
 )
-_AUDIO_BLIND_NAMES = frozenset({"TurnTraceObserver"})
+_AUDIO_BLIND_NAMES = frozenset({"TurnTraceObserver", "UsageObserver"})
 _AUDIO_TYPES = (InputAudioRawFrame, OutputAudioRawFrame)
 
 _installed = False

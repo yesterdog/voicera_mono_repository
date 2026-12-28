@@ -237,7 +237,7 @@ def build_pipeline_components(
             audio_in_sample_rate=sample_rate,
             audio_out_sample_rate=sample_rate,
             enable_metrics=True,
-            enable_usage_metrics=False,
+            enable_usage_metrics=True,  # STT seconds / TTS characters for usage metering
             send_initial_empty_metrics=False,
         ),
         idle_timeout_secs=None,

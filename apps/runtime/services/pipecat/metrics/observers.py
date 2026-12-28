@@ -10,6 +10,7 @@ from pipecat.observers.turn_tracking_observer import TurnTrackingObserver
 from pipecat.observers.user_bot_latency_observer import UserBotLatencyObserver
 from pipecat.pipeline.worker import PipelineWorker
 
+from apps.runtime.services.pipecat.metrics.usage import UsageObserver
 from apps.runtime.services.pipecat.metrics.writer import CallMetricsWriter
 
 
@@ -53,7 +54,7 @@ def register_call_metrics(worker: PipelineWorker, writer: CallMetricsWriter) -> 
     async def on_latency_breakdown(_observer: Any, breakdown: Any) -> None:
         writer.record_latency_breakdown(breakdown)
 
-    observers: list[Any] = [transport_observer, latency_observer]
+    observers: list[Any] = [transport_observer, latency_observer, UsageObserver(writer)]
 
     turn_observer = getattr(worker, "turn_tracking_observer", None)
     if turn_observer is not None:

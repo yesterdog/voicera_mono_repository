@@ -25,6 +25,19 @@ def _model_to_dict(value: Any) -> Any:
     return value
 
 
+_NAME_SUFFIXES = ("STTService", "TTSService", "STT", "TTS", "Service")
+
+
+def _provider_of(processor: str) -> str:
+    """``BodhanTTSService#3`` -> ``bodhan``; the class name minus its role suffix."""
+    base = (processor or "").split("#", 1)[0]
+    for suffix in _NAME_SUFFIXES:
+        if base.endswith(suffix) and len(base) > len(suffix):
+            base = base[: -len(suffix)]
+            break
+    return base.lower() or "unknown"
+
+
 class CallMetricsWriter:
     """Accumulate pipeline metrics in memory and persist once when the call ends."""
 
@@ -50,6 +63,8 @@ class CallMetricsWriter:
             "user_to_bot_secs": [],
             "breakdowns": [],
         }
+        # Billable units, summed per (stage, processor, model).
+        self._usage: dict[tuple[str, str, str | None], dict[str, Any]] = {}
 
     @property
     def call_id(self) -> str:
@@ -96,6 +111,32 @@ class CallMetricsWriter:
                     entry["stage"] = stage
         self._latencies["breakdowns"].append(payload)
 
+    def record_usage(
+        self,
+        stage: ProcessorStage,
+        processor: str,
+        model: str | None,
+        *,
+        characters: int = 0,
+        audio_seconds: float = 0.0,
+    ) -> None:
+        """Add billable units: TTS ``characters`` or STT ``audio_seconds``."""
+        line = self._usage.setdefault(
+            (stage, processor, model),
+            {
+                "stage": stage,
+                "processor": processor,
+                "provider": _provider_of(processor),
+                "model": model,
+                "characters": 0,
+                "audio_seconds": 0.0,
+                "events": 0,
+            },
+        )
+        line["characters"] += characters
+        line["audio_seconds"] += audio_seconds
+        line["events"] += 1
+
     def _build_summary(self) -> dict[str, Any]:
         completed_turns = [turn for turn in self._turns if "duration_secs" in turn]
         user_latencies = self._latencies["user_to_bot_secs"]
@@ -122,6 +163,7 @@ class CallMetricsWriter:
             "transport": self._transport,
             "turns": self._turns,
             "latencies": self._latencies,
+            "usage": list(self._usage.values()),
         }
 
     @property
@@ -132,6 +174,7 @@ class CallMetricsWriter:
             or self._latencies["user_to_bot_secs"]
             or self._latencies["first_bot_speech_secs"] is not None
             or self._latencies["breakdowns"]
+            or self._usage
         )
 
     async def flush(self) -> None:
