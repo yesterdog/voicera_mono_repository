@@ -314,6 +314,18 @@ def test_the_text_the_model_received_wins_over_a_cut_short_final_transcript():
     assert c.result.questions[0].understood_text == "what is the longest river in the wor"
 
 
+def test_a_final_question_that_was_never_spoken_does_not_take_the_text_of_the_earlier_ones():
+    cfg = LoadTestConfig(url="wss://h/agent/o/a", script="q.txt", record="none")
+    c = LoadCaller(cfg, make_bank(cfg), QUESTIONS, call_id="c", caller_no=0, url="wss://h/agent/o/a")
+    from apps.loadtest.caller import QuestionResult
+    c.result.questions = [QuestionResult(0, 0, "q1", "en", "answered", ask_ms=100.0, reply_start_ms=900.0),
+                          QuestionResult(1, 1, "q2", "en", "answered", ask_ms=2000.0, reply_start_ms=2800.0),
+                          QuestionResult(2, 2, "q3", "en", "cut")]           # the call ended before it was spoken: ask_ms stays 0.0
+    c._log = [(500.0, "user_llm_text", "first question", False), (2400.0, "user_llm_text", "second question", False)]
+    c._attach_texts()
+    assert [q.understood_text for q in c.result.questions] == ["first question", "second question", ""]
+
+
 # ---------------------------------------------------------------------------- a callee that stalls
 def test_a_callee_that_goes_silent_mid_answer_is_a_stalled_call_not_an_answer():
     async def go():

@@ -56,10 +56,18 @@ class ActiveIndex:
             total += d
             self._levels.append(total)
         self.peak = max(self._levels, default=0)
+        # The moment when the load falls below the peak for the last time. From then on the load goes down.
+        last = max((i for i, lv in enumerate(self._levels) if lv == self.peak), default=None)
+        self.peak_end = (self._times[last + 1] if last is not None and last + 1 < len(self._times)
+                         else (self._times[-1] if self._times else 0.0))
 
     def at(self, t: float) -> int:
         i = bisect.bisect_right(self._times, t)
         return self._levels[i - 1] if i else 0
+
+    def phase_at(self, t: float) -> str:
+        """"up" while the load goes up or stays at the peak, "down" after the load has fallen below the peak."""
+        return "up" if t < self.peak_end else "down"
 
 
 def _questions(calls: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -80,15 +88,20 @@ def _by_concurrency(calls, qs, index: ActiveIndex, slo_p95: float, slo_err: floa
     if index.peak < 1:
         return []
     width = _bucket_width(index.peak)
-    rows: Dict[int, Dict[str, Any]] = {}
+    rows: Dict[Tuple[bool, int], Dict[str, Any]] = {}
 
-    def row(level: int) -> Dict[str, Any]:
+    def row(t: float) -> Dict[str, Any]:
+        # One row for each (phase, range of concurrent calls). The same number of calls can mean two things:
+        # the load is going up, or the first calls have ended and the load is going down.
+        level = index.at(t)
         b = max(0, (level - 1) // width) if level > 0 else 0
-        return rows.setdefault(b, {"lo": b * width + 1, "hi": (b + 1) * width, "latencies": [],
-                                   "questions": 0, "no_answer": 0, "attempts": 0, "call_errors": 0})
+        phase = index.phase_at(t)
+        return rows.setdefault((phase == "down", b), {"phase": phase, "lo": b * width + 1, "hi": (b + 1) * width,
+                                                      "latencies": [], "questions": 0, "no_answer": 0,
+                                                      "attempts": 0, "call_errors": 0})
 
     for q in qs:
-        r = row(index.at(q.get("asked_wall") or 0.0))
+        r = row(q.get("asked_wall") or 0.0)
         r["questions"] += 1
         if q.get("status") in UNANSWERED:
             r["no_answer"] += 1
@@ -97,12 +110,12 @@ def _by_concurrency(calls, qs, index: ActiveIndex, slo_p95: float, slo_err: floa
     for c in calls:
         if c["outcome"] in NOT_ATTEMPTED:
             continue
-        r = row(index.at(c.get("start_wall") or 0.0))
+        r = row(c.get("start_wall") or 0.0)
         r["attempts"] += 1
         if c["outcome"] in ("connect_failed", "handshake_failed"):
             r["call_errors"] += 1
         elif c["outcome"] in FAILED and c.get("end_wall"):
-            row(index.at(c["end_wall"] - 0.001))["call_errors"] += 1
+            row(c["end_wall"] - 0.001)["call_errors"] += 1
     out = []
     for b in sorted(rows):
         r = rows[b]
@@ -114,7 +127,7 @@ def _by_concurrency(calls, qs, index: ActiveIndex, slo_p95: float, slo_err: floa
         passes = None
         if judged:
             passes = rate <= slo_err and (s["p95"] is None or s["p95"] <= slo_p95)
-        out.append({"range": f"{r['lo']}-{r['hi']}", "lo": r["lo"], "hi": r["hi"],
+        out.append({"range": f"{r['lo']}-{r['hi']}", "phase": r["phase"], "lo": r["lo"], "hi": r["hi"],
                     "questions": r["questions"], "no_answer": r["no_answer"],
                     "connection_attempts": r["attempts"], "call_errors": r["call_errors"],
                     "reply_p50_ms": s["p50"], "reply_p95_ms": s["p95"], "error_rate": _r(rate, 4),
@@ -142,11 +155,21 @@ def _by_position(qs) -> List[Dict[str, Any]]:
 
 def _capacity(buckets, peak: int, slo_p95: float, slo_err: float) -> Dict[str, Any]:
     slo = {"reply_p95_ms": slo_p95, "error_rate": slo_err, "min_operations_per_range": MIN_OPS_TO_JUDGE}
-    judged = [b for b in buckets if b["passes_slo"] is not None]
+    # Capacity is read where the load went up or stayed at the peak. Questions asked after the peak (the first
+    # calls have ended and the load goes down) are judged apart. A failure there does not show that the callee
+    # cannot carry that many calls: the same number of calls was carried without failure while the load went up.
+    judged = [b for b in buckets if b.get("phase", "up") == "up" and b["passes_slo"] is not None]
+    down = [b for b in buckets if b.get("phase") == "down"]
+    down_failed = any(b["passes_slo"] is False for b in down)
+    after_peak = ({"questions": sum(b["questions"] for b in down), "no_answer": sum(b["no_answer"] for b in down),
+                   "call_errors": sum(b["call_errors"] for b in down)} if down_failed else None)
+    also = ("" if not after_peak else
+            f" After the peak, while the load went down, the SLO was breached too: {after_peak['no_answer']} of "
+            f"{after_peak['questions']} questions were unanswered and {after_peak['call_errors']} calls failed.")
     if not judged:
-        return {"slo": slo, "max_sustained_concurrency": None, "first_breach": None,
+        return {"slo": slo, "max_sustained_concurrency": None, "first_breach": None, "breach_after_peak": after_peak,
                 "verdict": "Not enough data to judge capacity: too few questions and connections "
-                           "were measured at any concurrency level."}
+                           "were measured at any concurrency level." + also}
     last_pass = None
     for b in judged:
         if b["passes_slo"]:
@@ -154,10 +177,18 @@ def _capacity(buckets, peak: int, slo_p95: float, slo_err: float) -> Dict[str, A
             continue
         cap = last_pass["hi"] if last_pass else None
         where = "even at the lowest load" if cap is None else f"above {cap} concurrent calls"
-        return {"slo": slo, "max_sustained_concurrency": cap, "first_breach": b["range"],
+        return {"slo": slo, "max_sustained_concurrency": cap, "first_breach": b["range"], "breach_after_peak": after_peak,
                 "verdict": f"The SLO was first breached at {b['range']} concurrent calls "
-                           f"(p95 {b['reply_p95_ms']} ms, error rate {b['error_rate']}), i.e. {where}."}
-    return {"slo": slo, "max_sustained_concurrency": None, "first_breach": None,
+                           f"(p95 {b['reply_p95_ms']} ms, error rate {b['error_rate']}), i.e. {where}." + also}
+    if after_peak:
+        return {"slo": slo, "max_sustained_concurrency": None, "first_breach": None, "breach_after_peak": after_peak,
+                "verdict": f"The SLO held at every level while the load went up or stayed at the peak ({peak} concurrent "
+                           f"calls), but it was breached after the peak, while the load went down: {after_peak['no_answer']} of "
+                           f"{after_peak['questions']} questions were unanswered and {after_peak['call_errors']} calls failed. "
+                           "The failure began when the load went down, not when it went up, so this run does not show a "
+                           "limit of concurrent calls. This run does not show why. Check the callee's logs from the "
+                           "time the first calls ended."}
+    return {"slo": slo, "max_sustained_concurrency": None, "first_breach": None, "breach_after_peak": None,
             "verdict": f"The SLO held at every level reached (peak {peak} concurrent calls). "
                        "The callee's limit is above this; raise --callers to find it."}
 
@@ -319,9 +350,10 @@ def render_markdown(rep: Dict[str, Any]) -> str:
     lines += [f"Questions: {qs['asked']} asked, {qs['answered']} answered, {qs['no_answer']} unanswered.", ""]
     if rep["by_concurrency"]:
         lines += ["## Reply latency by concurrent calls", "",
-                  _table(["Concurrent calls", "Questions", "Unanswered", "Call errors", "Reply p50", "Reply p95",
+                  _table(["Concurrent calls", "Load", "Questions", "Unanswered", "Call errors", "Reply p50", "Reply p95",
                           "Error rate", "SLO"], [
-                      (b["range"], b["questions"], b["no_answer"], b["call_errors"], b["reply_p50_ms"],
+                      (b["range"], "going up or at peak" if b["phase"] == "up" else "going down",
+                       b["questions"], b["no_answer"], b["call_errors"], b["reply_p50_ms"],
                        b["reply_p95_ms"], b["error_rate"],
                        {True: "ok", False: "BREACH", None: "too few samples"}[b["passes_slo"]])
                       for b in rep["by_concurrency"]]), ""]

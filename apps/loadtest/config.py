@@ -12,7 +12,8 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 MAX_CALLERS = 2000        # raise only on purpose (allow_large)
 MAX_WORKERS = 64
 CALLERS_PER_WORKER = 100  # a starting guess: tune from the loop lag the report shows
-SECRET_FIELDS = ("token", "sarvam_api_key")
+SECRET_FIELDS = ("token", "sarvam_api_key", "bodhan_api_key")
+TTS_PROVIDERS = ("sarvam", "bodhan")
 
 
 class ConfigError(ValueError):
@@ -27,8 +28,10 @@ class LoadTestConfig:
     token: Optional[str] = field(default=None, repr=False)          # X-Simulator-Token
     provider: Optional[str] = None             # vobiz | plivo, sent as ?provider= (simulator route only)
     language: str = "hi"
-    speaker: str = "shubh"
+    speaker: str = "shubh"                     # voice name: Sarvam default shubh; with bodhan, "shubh" means the language default
+    tts_provider: str = "sarvam"               # who speaks for the callers: sarvam | bodhan
     sarvam_api_key: Optional[str] = field(default=None, repr=False)
+    bodhan_api_key: Optional[str] = field(default=None, repr=False)   # key made for IndicSpeak-v2
     sample_rate: Optional[int] = None          # skip the probe call when you already know it
     # shape of the load
     ramp_per_sec: float = 1.0                  # new callers started per second
@@ -106,6 +109,14 @@ class LoadTestConfig:
             out[name] = "***" if out.get(name) else None
         return out
 
+    @property
+    def speech_voice(self) -> str:
+        """The caller's voice as the speech cache sees it (Sarvam: the speaker, unchanged; Bodhan: provider-qualified)."""
+        if self.tts_provider != "bodhan":
+            return self.speaker
+        from .speech import bodhan_voice
+        return "bodhan:" + bodhan_voice(self.language, None if self.speaker == "shubh" else self.speaker)
+
     def validate(self) -> "LoadTestConfig":
         parts = urlsplit(self.url)
         if parts.scheme not in ("ws", "wss") or not parts.netloc:
@@ -131,6 +142,8 @@ class LoadTestConfig:
             raise ConfigError("ramp_batch must be a whole number, at least 1")
         if self.hang_up_on_time and self.call_duration_s is None:
             raise ConfigError("hang_up_on_time needs call_duration_s")
+        if self.tts_provider not in TTS_PROVIDERS:
+            raise ConfigError("tts_provider must be one of: " + ", ".join(TTS_PROVIDERS))
         if self.record not in ("stereo", "none"):
             raise ConfigError("record must be 'stereo' or 'none'")
         if self.provider is not None and self.provider not in ("vobiz", "plivo"):

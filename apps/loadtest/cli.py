@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import signal
+import subprocess
 import sys
 from pathlib import Path
 from typing import List, Optional
@@ -52,7 +53,9 @@ def _add_run_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--config", help="JSON file of settings; command-line options win")
     p.add_argument("--script", help="question file (.txt, .csv or .json)")
     p.add_argument("--language", help="language of the questions (default hi)")
-    p.add_argument("--speaker", help="Sarvam speaker for the caller's voice (default shubh)")
+    p.add_argument("--tts-provider", dest="tts_provider", choices=["sarvam", "bodhan"],
+                   help="who speaks for the callers (default sarvam; bodhan needs $BODHAN_TTS_API_KEY)")
+    p.add_argument("--speaker", help="voice of the callers: a Sarvam speaker (default shubh) or, with bodhan, an IndicSpeak-v2 voice (default: one per language)")
     p.add_argument("--callers", type=int, help="how many callers (default 10)")
     p.add_argument("--ramp-per-sec", type=float, help="new callers started per second (default 1)")
     p.add_argument("--workers", type=int, help="slave processes (default: one per ~100 callers)")
@@ -89,7 +92,7 @@ def _add_run_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--cache-dir", help="where caller speech is cached")
 
 
-_OPTION_FIELDS = ["script", "language", "speaker", "callers", "ramp_per_sec", "ramp_batch", "hang_up_on_time", "workers", "questions_per_call",
+_OPTION_FIELDS = ["script", "language", "speaker", "tts_provider", "callers", "ramp_per_sec", "ramp_batch", "hang_up_on_time", "workers", "questions_per_call",
                   "shuffle_seed", "think_time_s", "greeting_timeout_s", "answer_timeout_s", "answer_max_s", "answer_stall_s",
                   "abort_after_no_answers", "call_duration_s", "max_call_s", "max_duration_s", "stop_ramp_at_error_rate",
                   "sample_rate", "out_dir", "record", "max_record_gb", "slo_p95_ms", "slo_error_rate", "cache_dir",
@@ -111,6 +114,7 @@ def build_config(ns: argparse.Namespace) -> LoadTestConfig:
         data["allow_large"] = True
     data["token"] = getattr(ns, "token", None) or os.environ.get("SIMULATOR_TOKEN") or None
     data["sarvam_api_key"] = os.environ.get("SARVAM_API_KEY") or None
+    data["bodhan_api_key"] = os.environ.get("BODHAN_TTS_API_KEY") or None
     missing = [k for k in ("url", "script") if not data.get(k)]
     if missing:
         raise ConfigError("missing " + " and ".join(
@@ -132,6 +136,24 @@ def _print_summary(summary) -> None:
     for p in rep["run"].get("worker_problems") or []:
         print(f"  WARNING: {p}")
     print(f"  report: {summary.run_dir / 'report.md'}")
+    _write_proof(summary.run_dir)
+
+
+def _write_proof(run_dir: Path) -> None:
+    """Also write proof.html, the one-page report for people, into every run folder.
+
+    It is a separate script (examples/proof_html.py) and is run as one, without a baseline run. To compare with
+    a one-call baseline, run the script again with ``--baseline <run folder>``. A failure here never fails the run."""
+    script = Path(__file__).resolve().parent / "examples" / "proof_html.py"
+    try:
+        done = subprocess.run([sys.executable, str(script), str(run_dir)], capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"  WARNING: proof.html was not written: {e}")
+        return
+    if done.returncode == 0:
+        print(f"  proof: {Path(run_dir) / 'proof.html'}")
+    else:
+        print(f"  WARNING: proof.html was not written: {(done.stderr or done.stdout).strip()[-200:]}")
 
 
 async def _run(cfg: LoadTestConfig, dry_run: bool) -> int:
@@ -194,6 +216,7 @@ def _report(ns: argparse.Namespace) -> int:
     report = rpt.build_report(config, run, calls, timeline)
     rpt.write_report_files(Path(ns.run_dir), report)
     print(rpt.render_markdown(report))
+    _write_proof(Path(ns.run_dir))
     return 0
 
 

@@ -140,7 +140,7 @@ class Worker:
 
     async def run(self, reader: asyncio.StreamReader) -> None:
         self.bank = SpeechBank.load(
-            self.spec["speech_dir"], self.questions, self.cfg.speaker, int(self.spec["sample_rate"]),
+            self.spec["speech_dir"], self.questions, self.cfg.speech_voice, int(self.spec["sample_rate"]),
             self.spec["codec"], keep_pcm=self.cfg.record == "stereo")
         cmds = asyncio.create_task(self._commands(reader))
         emit({"type": "ready", "worker": self.id, "pid": os.getpid(), "callers": len(self.callers)})

@@ -531,7 +531,9 @@ class LoadCaller:
         """
         qs = self.result.questions
         replies = [(i, qr.reply_start_ms) for i, qr in enumerate(qs) if qr.reply_start_ms is not None]
-        asks = [(i, qr.ask_ms) for i, qr in enumerate(qs)]
+        # A question whose speech never started (the call ended first) has no ask time: its 0.0 would be
+        # earlier than every event and it would take the text of all the questions before it.
+        asks = [(i, qr.ask_ms) for i, qr in enumerate(qs) if qr.ask_ms > 0]
         answers: Dict[int, List[str]] = {}
         understood: Dict[int, List[str]] = {}
         interrupted: Dict[int, bool] = {}

@@ -73,6 +73,106 @@ class SarvamSynth:
                                 speaker=self.speaker, http=self._http)
 
 
+BODHAN_TTS_URL = "https://api.bodhan.ai/v1/audio/speech"
+BODHAN_TTS_MODEL = "IndicSpeak-v2"
+BODHAN_DEFAULT_VOICES = {   # a male voice per language from the Bodhan early-access guide
+    # English: the guide's s_* English voices returned HTTP 500 for every request on 2026-12-27 (a male and a
+    # female one, repeatedly), while amit speaks English ({"language": "en"}) fine, so amit is the default.
+    # Only en and hi were tried against the live service; the others are the guide's voices, untried.
+    "en": "amit", "hi": "amit", "mr": "chinmay", "bn": "sourav", "ta": "arun", "te": "vamsi",
+    "gu": "parth", "kn": "adarsh", "ml": "kiran", "pa": "manpreet",
+}
+
+
+def bodhan_voice(language: str, voice: Optional[str]) -> str:
+    """The Bodhan voice to use: the one asked for, else a default male voice for the language."""
+    if voice:
+        return voice
+    try:
+        return BODHAN_DEFAULT_VOICES[language]
+    except KeyError:
+        raise SpeechSynthesisError(f"Bodhan has no default voice for language {language!r}; pass --speaker") from None
+
+
+def resample_pcm16(pcm: bytes, src_rate: int, dst_rate: int) -> bytes:
+    """16-bit mono PCM from ``src_rate`` to ``dst_rate`` with a low-pass filter (no scipy needed)."""
+    if src_rate == dst_rate or not pcm:
+        return pcm
+    import math
+    import numpy as np
+    x = np.frombuffer(pcm[:len(pcm) // 2 * 2], dtype="<i2").astype(np.float64)
+    g = math.gcd(src_rate, dst_rate)
+    up, down = dst_rate // g, src_rate // g
+    taps = 100 * max(up, down) + 1                      # windowed-sinc low-pass, cut at the lower Nyquist
+    cutoff = 0.95 * 0.5 / max(up, down)                 # in cycles per sample of the up-sampled signal
+    n = np.arange(taps) - taps // 2
+    h = np.sinc(2 * cutoff * n) * 2 * cutoff * np.kaiser(taps, 8.6) * up
+    stuffed = np.zeros(len(x) * up)
+    stuffed[::up] = x
+    y = np.convolve(stuffed, h, mode="same")[::down]
+    return np.clip(np.rint(y), -32768, 32767).astype("<i2").tobytes()
+
+
+def pcm_from_streamed_wav(data: bytes) -> Tuple[bytes, int]:
+    """(16-bit mono PCM, sample rate) from a WAV that may have dummy sizes, as a streamed reply does."""
+    if len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        raise SpeechSynthesisError("Bodhan text-to-speech did not return a WAV file")
+    pos, rate = 12, None
+    while pos + 8 <= len(data):
+        chunk, size = data[pos:pos + 4], int.from_bytes(data[pos + 4:pos + 8], "little")
+        body = pos + 8
+        if chunk == b"fmt " and size >= 16:
+            fmt, channels = int.from_bytes(data[body:body + 2], "little"), int.from_bytes(data[body + 2:body + 4], "little")
+            rate, bits = int.from_bytes(data[body + 4:body + 8], "little"), int.from_bytes(data[body + 14:body + 16], "little")
+            if fmt != 1 or channels != 1 or bits != 16:
+                raise SpeechSynthesisError("Bodhan returned audio that is not 16-bit mono PCM")
+        elif chunk == b"data":
+            if rate is None:
+                raise SpeechSynthesisError("Bodhan WAV has no fmt chunk")
+            pcm = data[body:]
+            return pcm[:len(pcm) // 2 * 2], rate
+        pos = body + size + (size & 1)
+    raise SpeechSynthesisError("Bodhan WAV has no audio")
+
+
+class BodhanSynth:
+    """``SynthFn`` backed by Bodhan IndicSpeak-v2 (POST /v1/audio/speech, 24 kHz WAV), resampled to the call's rate."""
+
+    def __init__(self, api_key: str, voice: Optional[str] = None, *, pace: str = "moderate",
+                 url: str = BODHAN_TTS_URL, http: Optional[httpx.AsyncClient] = None):
+        self.api_key, self.voice, self.pace, self.url = api_key, voice, pace, url
+        self._http, self._owns = http, http is None
+
+    async def __aenter__(self) -> "BodhanSynth":
+        if self._http is None:
+            self._http = httpx.AsyncClient(timeout=60)
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        if self._owns and self._http is not None:
+            await self._http.aclose()
+
+    async def __call__(self, text: str, language: str, sample_rate: int) -> bytes:
+        if not self.api_key:
+            raise SpeechSynthesisError(
+                "No Bodhan API key is configured; export BODHAN_TTS_API_KEY (a key made for IndicSpeak-v2)")
+        import json
+        body = {"model": BODHAN_TTS_MODEL, "input": text, "voice": bodhan_voice(language, self.voice),
+                "instructions": json.dumps({"language": language, "pace": self.pace})}
+        client = self._http or httpx.AsyncClient(timeout=60)
+        try:
+            res = await client.post(self.url, json=body, headers={"Authorization": f"Bearer {self.api_key}"})
+        except httpx.HTTPError as e:
+            raise SpeechSynthesisError(f"Could not reach Bodhan text-to-speech: {type(e).__name__}") from e
+        finally:
+            if self._http is None:
+                await client.aclose()
+        if res.status_code != 200:
+            raise SpeechSynthesisError(f"Bodhan text-to-speech returned HTTP {res.status_code}")
+        pcm, rate = pcm_from_streamed_wav(res.content)
+        return resample_pcm16(pcm, rate, sample_rate)
+
+
 class SpeechCache:
     def __init__(self, directory, speaker: str, synth: SynthFn, *, concurrency: int = 4,
                  retries: int = 4, backoff_s: float = 1.0):

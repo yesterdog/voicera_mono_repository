@@ -29,7 +29,7 @@ from .config import LoadTestConfig
 from .pipecat_wire import PIPECAT
 from .probe import Wire, probe_pipecat, probe_wire
 from .script import Question, load_script
-from .speech import SarvamSynth, SpeechCache, SynthFn
+from .speech import BodhanSynth, SarvamSynth, SpeechCache, SynthFn
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 READY_TIMEOUT_S = 120.0
@@ -92,11 +92,17 @@ async def prepare(cfg: LoadTestConfig, *, synth: Optional[SynthFn] = None,
         say(f"callee reachable: {wire.codec} at {wire.sample_rate} Hz, provider {wire.provider}, "
             f"connect {wire.connect_ms:.0f} ms, handshake {wire.handshake_ms:.0f} ms")
     api_key = cfg.sarvam_api_key or os.environ.get("SARVAM_API_KEY") or ""
+    bodhan_key = cfg.bodhan_api_key or os.environ.get("BODHAN_TTS_API_KEY") or ""
 
     async def make() -> None:
         if synth is not None:
-            cache = SpeechCache(cfg.speech_cache_dir(), cfg.speaker, synth)
+            cache = SpeechCache(cfg.speech_cache_dir(), cfg.speech_voice, synth)
             await cache.ensure(questions, wire.sample_rate)
+        elif cfg.tts_provider == "bodhan":
+            voice = None if cfg.speaker == "shubh" else cfg.speaker
+            async with BodhanSynth(bodhan_key, voice) as bodhan:
+                cache = SpeechCache(cfg.speech_cache_dir(), cfg.speech_voice, bodhan)
+                await cache.ensure(questions, wire.sample_rate)
         else:
             async with SarvamSynth(api_key, cfg.speaker) as sarvam:
                 cache = SpeechCache(cfg.speech_cache_dir(), cfg.speaker, sarvam)
@@ -201,10 +207,11 @@ class _Run:
         callers = [{"id": f"c{i:04d}", "no": i, "offset_s": off} for i, off in enumerate(cfg.start_offsets())]
         p = cfg.worker_count()
         public = asdict(cfg)
-        public["token"] = public["sarvam_api_key"] = None
+        public["token"] = public["sarvam_api_key"] = public["bodhan_api_key"] = None
         env = dict(os.environ, PYTHONPATH=os.pathsep.join(
             p for p in (str(REPO_ROOT), os.environ.get("PYTHONPATH", "")) if p))
-        env.pop("SARVAM_API_KEY", None)           # the workers never need the speech key
+        env.pop("SARVAM_API_KEY", None)           # the workers never need the speech keys
+        env.pop("BODHAN_TTS_API_KEY", None)
         env.pop("SIMULATOR_TOKEN", None)
         if prep.token:
             env["LOADTEST_TOKEN"] = prep.token
