@@ -107,6 +107,18 @@ WS1 adds no route that returns results. Any WS3 route that does must use the Voi
 
 `common/safety.py` resolves targets from the owner-written `allowlist.yaml` by `target_id` and requires `allow_production` on the run for production entries (also called by `TargetClient.open` before reading a token). `run_summary` builds the pre-run summary, `confirm_run` is the only path that moves a run to `running` (and both refuse if the allow-list changed since the run was created), and `CallLimiter` with a process-wide `InstanceSlots` enforces the per-instance parallel cap, per-run call limit, counted on the run record so a restart cannot reset it (saving `stop_reason`), and per-call duration cap. `CallLimiter` refuses calls unless the run is `running`, checked again once a slot is free, and `InstanceSlots` is one per process, created in the service loop.
 
+## Load ramp
+
+`runs/load.py` holds the load ramp's rules (RN-9), with no caller, network or clock; the engine that places the calls is still to come.
+
+- `start_offsets(calls, mode, seed)`: `same_instant` starts every call at 0, `random` spreads them over 1 s and repeats for the same seed.
+- `summarise_level(level, outcomes, client_limited)`: one level over all its rounds: started, completed, failed (by error), blocked, and greeting delay and reply latency p50/p90. Percentiles are nearest rank (always a measured value) over every call that measured one, failed calls included. `client_limited` is set by the caller.
+- `judge_level` gives `pass`, `fail`, `blocked` (the target's own call limit refused a call), `client_limited` or `inconclusive` (nothing measured, or rounds missing). Only `pass` and `fail` are verdicts on the target.
+- `stop_reason`: why the ramp must stop, when the failed share of accepted calls passes `stop_failed_ratio`.
+- `highest_passing_level`: the largest passing level of one ramp (one start mode), or `None`.
+
+Levels, rounds and limits come from `thresholds.yaml` (`load`, and `latency.reply_p90_max_s`).
+
 ## Adding a sub-command or route
 
 - **Sub-command:** in your area's `cli.py`, add a parser in `register(subparsers)` and set its handler with `set_defaults(handler=fn)`. `fn(args)` returns the exit code.
