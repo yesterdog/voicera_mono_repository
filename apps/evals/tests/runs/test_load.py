@@ -317,3 +317,10 @@ def test_a_greeting_delay_of_zero_is_a_measurement() -> None:
     summary = summarise_level(1, [ok(1.0, greeting=0.0)], client_limited=False)
 
     assert (summary.greeting_p50_s, summary.greeting_p90_s) == (0.0, 0.0)
+
+
+def test_a_failure_without_an_error_is_still_listed() -> None:
+    summary = summarise_level(1, [CallOutcome("failed")], client_limited=False)
+
+    assert summary.failed == 1
+    assert summary.errors == {"no error recorded": 1}
