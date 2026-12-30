@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import random
 from collections import Counter
 from dataclasses import dataclass
@@ -44,6 +45,18 @@ class LevelSummary:
     blocked: int
     errors: dict[str, int]
     """Error to number of failed calls."""
+    greeting_p50_s: float | None
+    greeting_p90_s: float | None
+    reply_p50_s: float | None
+    reply_p90_s: float | None
+
+
+def _percentile(values: list[float], percent: int) -> float | None:
+    """Nearest rank: the smallest measured value that at least ``percent`` % of the
+    values do not exceed. Never interpolated; None when nothing was measured."""
+    if not values:
+        return None
+    return sorted(values)[math.ceil(percent * len(values) / 100) - 1]
 
 
 def summarise_level(
@@ -51,6 +64,10 @@ def summarise_level(
 ) -> LevelSummary:
     """Summarise every call placed at ``level``."""
     failed = [o for o in outcomes if o.status == "failed"]
+    greetings = [
+        o.greeting_delay_s for o in outcomes if o.greeting_delay_s is not None
+    ]
+    replies = [t for o in outcomes for t in o.reply_latencies_s]
     return LevelSummary(
         level=level,
         started=len(outcomes),
@@ -58,4 +75,8 @@ def summarise_level(
         failed=len(failed),
         blocked=sum(o.status == "blocked" for o in outcomes),
         errors=dict(Counter(o.error or "no error recorded" for o in failed)),
+        greeting_p50_s=_percentile(greetings, 50),
+        greeting_p90_s=_percentile(greetings, 90),
+        reply_p50_s=_percentile(replies, 50),
+        reply_p90_s=_percentile(replies, 90),
     )

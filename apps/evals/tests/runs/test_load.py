@@ -57,3 +57,31 @@ def test_a_call_refused_by_the_targets_call_limit_is_blocked_not_failed() -> Non
     assert summary.completed == 1
     assert summary.failed == 1
     assert summary.errors == {"timeout": 1}
+
+
+def test_greeting_and_reply_percentiles_use_nearest_rank_over_all_measured_calls() -> (
+    None
+):
+    # 10 reply times, unordered. Nearest rank: p50 is the 5th, p90 the 9th.
+    outcomes = [ok(9.0, 2.0, 7.0, greeting=3.0), ok(4.0, 1.0, 10.0, greeting=1.0)]
+    outcomes.append(ok(6.0, 3.0, 8.0, greeting=2.0))
+    # A call that failed after a reply still measured it; dropping it would flatter.
+    outcomes.append(
+        CallOutcome("failed", "dropped", greeting_delay_s=4.0, reply_latencies_s=(5.0,))
+    )
+
+    summary = summarise_level(5, outcomes, client_limited=False)
+
+    assert summary.reply_p50_s == 5.0
+    assert summary.reply_p90_s == 9.0
+    assert summary.greeting_p50_s == 2.0
+    assert summary.greeting_p90_s == 4.0
+
+
+def test_percentiles_are_none_when_nothing_was_measured() -> None:
+    summary = summarise_level(1, [bad()], client_limited=False)
+
+    assert summary.reply_p50_s is None
+    assert summary.reply_p90_s is None
+    assert summary.greeting_p50_s is None
+    assert summary.greeting_p90_s is None
