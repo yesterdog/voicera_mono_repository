@@ -274,3 +274,9 @@ def test_the_pass_rule_judges_reply_p90_not_p50() -> None:
 
     assert (slow_tail.reply_p50_s, slow_tail.reply_p90_s) == (1.0, 9.0)
     assert judge_level(slow_tail, THRESHOLDS) == "fail"
+
+
+def test_highest_passing_level_is_the_largest_not_the_first_in_the_ramp() -> None:
+    ramp = [ran(*[ok(1.0)] * n) for n in (1, 5, 10)]  # the order a ramp runs in
+
+    assert highest_passing_level(ramp, THRESHOLDS).level == 10
