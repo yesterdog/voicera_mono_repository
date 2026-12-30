@@ -44,6 +44,8 @@ class LevelSummary:
     level: int
     started: int
     completed: int
+    silent: int
+    """Completed calls with no reply latency."""
     failed: int
     blocked: int
     errors: dict[str, int]
@@ -77,6 +79,9 @@ def summarise_level(
         level=level,
         started=len(outcomes),
         completed=sum(o.status == "completed" for o in outcomes),
+        silent=sum(
+            o.status == "completed" and not o.reply_latencies_s for o in outcomes
+        ),
         failed=len(failed),
         blocked=sum(o.status == "blocked" for o in outcomes),
         errors=dict(Counter(o.error or "no error recorded" for o in failed)),
@@ -93,7 +98,8 @@ def judge_level(summary: LevelSummary, thresholds: Thresholds) -> Verdict:
 
     A client-limited level measured the eval agent too, so it is neither the
     target's pass nor its failure. A pass needs every configured round (S3-R3)
-    and a measured p90; a failure already seen needs neither.
+    and a reply latency from every completed call; a failure already seen needs
+    neither.
     """
     if summary.blocked:
         return "blocked"  # the target's call limit kept the level from full size
@@ -105,7 +111,11 @@ def judge_level(summary: LevelSummary, thresholds: Thresholds) -> Verdict:
         summary.started and summary.failed / summary.started > load.pass_failed_ratio
     ) or (p90 is not None and p90 > thresholds.latency.reply_p90_max_s):
         return "fail"
-    if p90 is None or summary.started < summary.level * load.rounds_per_level:
+    if (
+        p90 is None
+        or summary.silent
+        or summary.started < summary.level * load.rounds_per_level
+    ):
         return "inconclusive"
     return "pass"
 

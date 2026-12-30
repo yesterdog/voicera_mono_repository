@@ -205,3 +205,14 @@ def test_highest_passing_level() -> None:
     assert highest_passing_level([good(10), good(1), slow, unclean], THRESHOLDS) == 10
     assert highest_passing_level([slow, unclean], THRESHOLDS) is None
     assert highest_passing_level([], THRESHOLDS) is None
+
+
+def test_a_completed_call_without_a_reply_keeps_the_level_from_passing() -> None:
+    one_silent = ran(*[ok(1.0)] * 4, ok())
+    silent_and_slow = ran(*[ok(99.0)] * 4, ok())
+    silent_and_failed = ran(*[ok(1.0)] * 3, ok(), bad())
+
+    assert judge_level(one_silent, THRESHOLDS) == "inconclusive"
+    # A level that fails on other grounds still fails.
+    assert judge_level(silent_and_slow, THRESHOLDS) == "fail"
+    assert judge_level(silent_and_failed, THRESHOLDS) == "fail"
