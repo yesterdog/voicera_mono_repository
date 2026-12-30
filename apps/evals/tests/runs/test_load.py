@@ -288,3 +288,11 @@ def test_an_inconclusive_level_never_counts_as_the_highest_passing() -> None:
     result = highest_passing_level([ran(*[ok(1.0)] * 5), silent], THRESHOLDS)
 
     assert result.level == 5
+
+
+def test_blocked_is_reported_ahead_of_client_limited() -> None:
+    # A refusal by the target's limit is a fact whatever state the eval agent was in.
+    refused = CallOutcome("blocked", error="concurrent call limit reached")
+    both = ran(*[ok(1.0)] * 4, refused, client_limited=True)
+
+    assert judge_level(both, THRESHOLDS) == "blocked"
