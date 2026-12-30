@@ -266,3 +266,11 @@ def test_highest_passing_level_names_the_higher_levels_without_a_verdict() -> No
     # With no pass at all, every level without a verdict counts as higher.
     none_passed = highest_passing_level(ramp[:1], THRESHOLDS)
     assert none_passed.no_verdict_above == {2: "inconclusive"}
+
+
+def test_the_pass_rule_judges_reply_p90_not_p50() -> None:
+    # 15 replies: 12 at 1 s and 3 at 9 s, so p50 is within the limit and p90 is not.
+    slow_tail = ran(*[ok(1.0)] * 4, ok(9.0))
+
+    assert (slow_tail.reply_p50_s, slow_tail.reply_p90_s) == (1.0, 9.0)
+    assert judge_level(slow_tail, THRESHOLDS) == "fail"
