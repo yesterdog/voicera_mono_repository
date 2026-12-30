@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from apps.evals.runs.load import start_offsets
+from apps.evals.runs.load import CallOutcome, start_offsets, summarise_level
 
 
 def test_same_instant_starts_every_call_at_zero() -> None:
@@ -25,3 +25,23 @@ def test_random_starts_fall_inside_one_second_and_repeat_with_the_seed() -> None
 def test_an_unknown_start_mode_is_refused() -> None:
     with pytest.raises(ValueError, match="same-instant"):
         start_offsets(3, "same-instant", seed=1)  # typo: must not run as random
+
+
+def ok(*replies: float, greeting: float | None = 1.0) -> CallOutcome:
+    return CallOutcome("completed", greeting_delay_s=greeting, reply_latencies_s=replies)
+
+
+def bad(error: str = "timeout") -> CallOutcome:
+    return CallOutcome("failed", error=error)
+
+
+def test_summary_counts_calls_started_completed_and_failed_with_errors() -> None:
+    outcomes = [ok(), ok(), bad("timeout"), bad("timeout"), bad("ws closed 1011")]
+
+    summary = summarise_level(5, outcomes, client_limited=False)
+
+    assert summary.level == 5
+    assert summary.started == 5
+    assert summary.completed == 2
+    assert summary.failed == 3
+    assert summary.errors == {"timeout": 2, "ws closed 1011": 1}
