@@ -296,3 +296,12 @@ def test_blocked_is_reported_ahead_of_client_limited() -> None:
     both = ran(*[ok(1.0)] * 4, refused, client_limited=True)
 
     assert judge_level(both, THRESHOLDS) == "blocked"
+
+
+def test_percentile_rank_is_rounded_up_never_to_the_nearest() -> None:
+    # 16 values: p90 is rank 14.4, so the 15th. 5 values: p50 is rank 2.5, so the 3rd.
+    sixteen = summarise_level(1, [ok(*range(16, 0, -1))], client_limited=False)
+    five = summarise_level(1, [ok(5.0, 4.0, 3.0, 2.0, 1.0)], client_limited=False)
+
+    assert sixteen.reply_p90_s == 15
+    assert five.reply_p50_s == 3.0
