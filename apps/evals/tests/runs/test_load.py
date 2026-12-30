@@ -311,3 +311,9 @@ def test_greeting_p90_is_not_the_slowest_greeting() -> None:
     outcomes = [ok(1.0, greeting=float(s)) for s in range(1, 11)]
 
     assert summarise_level(10, outcomes, client_limited=False).greeting_p90_s == 9.0
+
+
+def test_a_greeting_delay_of_zero_is_a_measurement() -> None:
+    summary = summarise_level(1, [ok(1.0, greeting=0.0)], client_limited=False)
+
+    assert (summary.greeting_p50_s, summary.greeting_p90_s) == (0.0, 0.0)
