@@ -4,7 +4,16 @@ from __future__ import annotations
 
 import pytest
 
-from apps.evals.runs.load import CallOutcome, start_offsets, summarise_level
+from apps.evals.common.config import Thresholds, load_config
+from apps.evals.runs.load import (
+    CallOutcome,
+    LevelSummary,
+    judge_level,
+    start_offsets,
+    summarise_level,
+)
+
+THRESHOLDS = load_config().thresholds
 
 
 def test_same_instant_starts_every_call_at_zero() -> None:
@@ -90,3 +99,34 @@ def test_percentiles_are_none_when_nothing_was_measured() -> None:
 @pytest.mark.parametrize("marker", [True, False])
 def test_summary_carries_the_client_limited_marker(marker: bool) -> None:
     assert summarise_level(1, [ok()], client_limited=marker).client_limited is marker
+
+
+def ran(*one_round: CallOutcome, client_limited: bool = False) -> LevelSummary:
+    """A level of ``len(one_round)`` calls whose every configured round went the same."""
+    outcomes = list(one_round) * THRESHOLDS.load.rounds_per_level
+    return summarise_level(len(one_round), outcomes, client_limited)
+
+
+def with_thresholds(**updates: dict) -> Thresholds:
+    """The shipped thresholds with some values changed, e.g. ``load={...}``."""
+    return THRESHOLDS.model_copy(
+        update={
+            name: getattr(THRESHOLDS, name).model_copy(update=values)
+            for name, values in updates.items()
+        }
+    )
+
+
+def test_level_passes_only_within_both_the_failed_ratio_and_the_p90_limit() -> None:
+    limit = THRESHOLDS.latency.reply_p90_max_s
+    one_in_five_failed = ran(*[ok(1.0)] * 4, bad())
+
+    assert judge_level(ran(*[ok(limit)] * 5), THRESHOLDS) == "pass"  # "at most"
+    assert judge_level(ran(*[ok(limit + 0.1)] * 5), THRESHOLDS) == "fail"
+    assert judge_level(one_in_five_failed, THRESHOLDS) == "fail"
+
+    # Both limits come from config.
+    lenient = with_thresholds(load={"pass_failed_ratio": 0.2})
+    assert judge_level(one_in_five_failed, lenient) == "pass"
+    strict = with_thresholds(latency={"reply_p90_max_s": 0.5})
+    assert judge_level(ran(*[ok(1.0)] * 5), strict) == "fail"

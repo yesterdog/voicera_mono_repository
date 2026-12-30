@@ -8,7 +8,10 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Literal
 
+from apps.evals.common.config import Thresholds
+
 StartMode = Literal["same_instant", "random"]
+Verdict = Literal["pass", "fail"]
 
 _RANDOM_WINDOW_S = 1.0  # S3-R2: the window is part of the start mode, not a threshold
 
@@ -83,3 +86,14 @@ def summarise_level(
         reply_p90_s=_percentile(replies, 90),
         client_limited=client_limited,
     )
+
+
+def judge_level(summary: LevelSummary, thresholds: Thresholds) -> Verdict:
+    """S3-R7: failed calls and p90 reply latency must both be within config."""
+    failed_ratio = summary.failed / summary.started
+    if (
+        failed_ratio <= thresholds.load.pass_failed_ratio
+        and summary.reply_p90_s <= thresholds.latency.reply_p90_max_s
+    ):
+        return "pass"
+    return "fail"
