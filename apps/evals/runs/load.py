@@ -6,7 +6,7 @@ import math
 import random
 from collections import Counter
 from dataclasses import dataclass
-from typing import Literal, get_args
+from typing import Literal, NamedTuple, get_args
 
 from apps.evals.common.config import Thresholds
 
@@ -160,14 +160,28 @@ def stop_reason(summary: LevelSummary, thresholds: Thresholds) -> str | None:
     return reason
 
 
+class HighestPassing(NamedTuple):
+    """The answer of one ramp, with what it could not judge above that answer."""
+
+    level: int | None
+    no_verdict_above: dict[int, Verdict]
+    """Higher levels that are neither the target's pass nor its fail, and why."""
+
+
 def highest_passing_level(
     summaries: list[LevelSummary], thresholds: Thresholds
-) -> int | None:
-    """The largest level that meets the pass rule (S3-R7), or None.
+) -> HighestPassing:
+    """The largest level that meets the pass rule (S3-R7); ``level`` is None if none.
 
     ``summaries`` are the levels of one ramp, so of one start mode.
     """
-    return max(
-        (s.level for s in summaries if judge_level(s, thresholds) == "pass"),
-        default=None,
+    verdicts = {s.level: judge_level(s, thresholds) for s in summaries}
+    best = max((n for n, v in verdicts.items() if v == "pass"), default=None)
+    return HighestPassing(
+        best,
+        {
+            n: v
+            for n, v in verdicts.items()
+            if v not in ("pass", "fail") and (best is None or n > best)
+        },
     )

@@ -203,9 +203,10 @@ def test_highest_passing_level() -> None:
     slow = ran(*[ok(99.0)] * 20)
     unclean = ran(*[ok(1.0)] * 40, client_limited=True)
 
-    assert highest_passing_level([good(10), good(1), slow, unclean], THRESHOLDS) == 10
-    assert highest_passing_level([slow, unclean], THRESHOLDS) is None
-    assert highest_passing_level([], THRESHOLDS) is None
+    ramp = [good(10), good(1), slow, unclean]
+    assert highest_passing_level(ramp, THRESHOLDS).level == 10
+    assert highest_passing_level([slow, unclean], THRESHOLDS).level is None
+    assert highest_passing_level([], THRESHOLDS).level is None
 
 
 def test_a_completed_call_without_a_reply_keeps_the_level_from_passing() -> None:
@@ -241,3 +242,27 @@ def test_a_failure_on_the_eval_agents_side_is_not_counted_against_the_target() -
 def test_an_unknown_call_status_is_refused() -> None:
     with pytest.raises(ValueError, match="errored"):
         CallOutcome("errored")  # would otherwise count as neither pass nor failure
+
+
+def test_highest_passing_level_names_the_higher_levels_without_a_verdict() -> None:
+    refused = CallOutcome("blocked", error="concurrent call limit reached")
+    ramp = [
+        ran(ok(1.0), ok()),  # 2: inconclusive, below the pass: not listed
+        ran(*[ok(1.0)] * 5),  # 5: pass
+        ran(*[ok(99.0)] * 10),  # 10: fail is a verdict on the target
+        ran(*[ok(1.0)] * 20, client_limited=True),
+        ran(*[ok(1.0)] * 39, refused),
+        ran(*[ok(1.0)] * 49, ok()),
+    ]
+
+    result = highest_passing_level(ramp, THRESHOLDS)
+
+    assert result.level == 5
+    assert result.no_verdict_above == {
+        20: "client_limited",
+        40: "blocked",
+        50: "inconclusive",
+    }
+    # With no pass at all, every level without a verdict counts as higher.
+    none_passed = highest_passing_level(ramp[:1], THRESHOLDS)
+    assert none_passed.no_verdict_above == {2: "inconclusive"}
