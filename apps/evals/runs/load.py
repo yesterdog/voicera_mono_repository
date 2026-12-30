@@ -6,12 +6,13 @@ import math
 import random
 from collections import Counter
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, get_args
 
 from apps.evals.common.config import Thresholds
 
 StartMode = Literal["same_instant", "random"]
 Verdict = Literal["pass", "fail", "blocked", "client_limited", "inconclusive"]
+CallStatus = Literal["completed", "failed", "blocked", "client_error"]
 
 _RANDOM_WINDOW_S = 1.0  # S3-R2: the window is part of the start mode, not a threshold
 
@@ -30,12 +31,16 @@ def start_offsets(calls: int, mode: StartMode, seed: int) -> list[float]:
 class CallOutcome:
     """What the load run keeps of one call. Times are seconds, None when not measured."""
 
-    status: Literal["completed", "failed", "blocked", "client_error"]
+    status: CallStatus
     """``blocked``: the target refused the call because of its own call limit.
     ``client_error``: the call failed on the eval agent's own side."""
     error: str | None = None
     greeting_delay_s: float | None = None
     reply_latencies_s: tuple[float, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.status not in get_args(CallStatus):
+            raise ValueError(f"unknown call status {self.status!r}")
 
 
 @dataclass(frozen=True)

@@ -235,3 +235,8 @@ def test_a_failure_on_the_eval_agents_side_is_not_counted_against_the_target() -
     assert stop_reason(summary, THRESHOLDS).startswith("level 5: 3 of 9 calls failed")
     assert stop_reason(ran(*[ok()] * 4, ours), THRESHOLDS) is None
     assert stop_reason(ran(*[ours] * 5), THRESHOLDS) is None
+
+
+def test_an_unknown_call_status_is_refused() -> None:
+    with pytest.raises(ValueError, match="errored"):
+        CallOutcome("errored")  # would otherwise count as neither pass nor failure
