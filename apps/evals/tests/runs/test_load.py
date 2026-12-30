@@ -39,7 +39,9 @@ def test_an_unknown_start_mode_is_refused() -> None:
 
 
 def ok(*replies: float, greeting: float | None = 1.0) -> CallOutcome:
-    return CallOutcome("completed", greeting_delay_s=greeting, reply_latencies_s=replies)
+    return CallOutcome(
+        "completed", greeting_delay_s=greeting, reply_latencies_s=replies
+    )
 
 
 def bad(error: str = "timeout") -> CallOutcome:
@@ -104,7 +106,7 @@ def test_summary_carries_the_client_limited_marker(marker: bool) -> None:
 
 
 def ran(*one_round: CallOutcome, client_limited: bool = False) -> LevelSummary:
-    """A level of ``len(one_round)`` calls whose every configured round went the same."""
+    """A level of ``len(one_round)`` calls, every configured round the same."""
     outcomes = list(one_round) * THRESHOLDS.load.rounds_per_level
     return summarise_level(len(one_round), outcomes, client_limited)
 
@@ -199,7 +201,7 @@ def test_a_client_limited_stop_does_not_blame_the_target() -> None:
 
 
 def test_highest_passing_level() -> None:
-    good = lambda n: ran(*[ok(1.0)] * n)  # noqa: E731
+    good = lambda n: ran(*[ok(1.0)] * n)
     slow = ran(*[ok(99.0)] * 20)
     unclean = ran(*[ok(1.0)] * 40, client_limited=True)
 

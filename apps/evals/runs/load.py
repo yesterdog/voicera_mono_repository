@@ -29,7 +29,7 @@ def start_offsets(calls: int, mode: StartMode, seed: int) -> list[float]:
 
 @dataclass(frozen=True)
 class CallOutcome:
-    """What the load run keeps of one call. Times are seconds, None when not measured."""
+    """What the load run keeps of one call. Times are in seconds, None if unmeasured."""
 
     status: CallStatus
     """``blocked``: the target refused the call because of its own call limit.
@@ -87,9 +87,7 @@ def summarise_level(
 ) -> LevelSummary:
     """Summarise every call placed at ``level``."""
     client_errors = _by_error(outcomes, "client_error")
-    greetings = [
-        o.greeting_delay_s for o in outcomes if o.greeting_delay_s is not None
-    ]
+    greetings = [o.greeting_delay_s for o in outcomes if o.greeting_delay_s is not None]
     replies = [t for o in outcomes for t in o.reply_latencies_s]
     return LevelSummary(
         level=level,
