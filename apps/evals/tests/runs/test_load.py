@@ -280,3 +280,11 @@ def test_highest_passing_level_is_the_largest_not_the_first_in_the_ramp() -> Non
     ramp = [ran(*[ok(1.0)] * n) for n in (1, 5, 10)]  # the order a ramp runs in
 
     assert highest_passing_level(ramp, THRESHOLDS).level == 10
+
+
+def test_an_inconclusive_level_never_counts_as_the_highest_passing() -> None:
+    silent = ran(*[ok()] * 10)
+
+    result = highest_passing_level([ran(*[ok(1.0)] * 5), silent], THRESHOLDS)
+
+    assert result.level == 5
