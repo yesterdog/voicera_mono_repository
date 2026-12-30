@@ -130,3 +130,11 @@ def test_level_passes_only_within_both_the_failed_ratio_and_the_p90_limit() -> N
     assert judge_level(one_in_five_failed, lenient) == "pass"
     strict = with_thresholds(latency={"reply_p90_max_s": 0.5})
     assert judge_level(ran(*[ok(1.0)] * 5), strict) == "fail"
+
+
+def test_a_client_limited_level_is_never_the_targets_pass_or_fail() -> None:
+    clean = ran(*[ok(1.0)] * 5, client_limited=True)
+    broken = ran(*[bad()] * 4, ok(99.0), client_limited=True)
+
+    assert judge_level(clean, THRESHOLDS) == "client_limited"
+    assert judge_level(broken, THRESHOLDS) == "client_limited"

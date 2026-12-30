@@ -11,7 +11,7 @@ from typing import Literal
 from apps.evals.common.config import Thresholds
 
 StartMode = Literal["same_instant", "random"]
-Verdict = Literal["pass", "fail"]
+Verdict = Literal["pass", "fail", "client_limited"]
 
 _RANDOM_WINDOW_S = 1.0  # S3-R2: the window is part of the start mode, not a threshold
 
@@ -89,7 +89,13 @@ def summarise_level(
 
 
 def judge_level(summary: LevelSummary, thresholds: Thresholds) -> Verdict:
-    """S3-R7: failed calls and p90 reply latency must both be within config."""
+    """S3-R7: failed calls and p90 reply latency must both be within config.
+
+    A client-limited level measured the eval agent too, so it is neither the
+    target's pass nor its failure.
+    """
+    if summary.client_limited:
+        return "client_limited"
     failed_ratio = summary.failed / summary.started
     if (
         failed_ratio <= thresholds.load.pass_failed_ratio
