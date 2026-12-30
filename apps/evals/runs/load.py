@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import random
+
+_RANDOM_WINDOW_S = 1.0  # S3-R2: the window is part of the start mode, not a threshold
 
 def start_offsets(calls: int, mode: str, seed: int) -> list[float]:
     """Seconds after the level's start at which each call starts (S3-R2)."""
-    return [0.0] * calls
+    if mode == "same_instant":
+        return [0.0] * calls
+    rng = random.Random(seed)
+    return sorted(rng.random() * _RANDOM_WINDOW_S for _ in range(calls))
