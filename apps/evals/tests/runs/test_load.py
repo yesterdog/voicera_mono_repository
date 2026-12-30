@@ -150,3 +150,18 @@ def test_a_level_with_refused_calls_is_blocked_not_a_target_pass_or_fail() -> No
     assert judge_level(within, THRESHOLDS) == "blocked"
     assert judge_level(also_slow, THRESHOLDS) == "blocked"
     assert judge_level(all_refused, THRESHOLDS) == "blocked"
+
+
+def test_a_level_without_enough_evidence_is_inconclusive_not_passed() -> None:
+    no_replies = ran(*[ok()] * 5)
+    nothing_placed = summarise_level(5, [], client_limited=False)
+    one_round_only = summarise_level(5, [ok(1.0)] * 5, client_limited=False)
+
+    assert judge_level(no_replies, THRESHOLDS) == "inconclusive"
+    assert judge_level(nothing_placed, THRESHOLDS) == "inconclusive"
+    assert judge_level(one_round_only, THRESHOLDS) == "inconclusive"
+    # How many rounds make a level complete comes from config.
+    one = with_thresholds(load={"rounds_per_level": 1})
+    assert judge_level(one_round_only, one) == "pass"
+    # Failures already seen still count, however short the level was.
+    assert judge_level(summarise_level(5, [bad()] * 5, False), THRESHOLDS) == "fail"
