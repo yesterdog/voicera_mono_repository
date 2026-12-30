@@ -324,3 +324,10 @@ def test_a_failure_without_an_error_is_still_listed() -> None:
 
     assert summary.failed == 1
     assert summary.errors == {"no error recorded": 1}
+
+
+def test_random_starts_really_spread_over_the_whole_second() -> None:
+    offsets = start_offsets(40, "random", seed=7)
+
+    assert offsets[0] < 0.1
+    assert offsets[-1] > 0.9
