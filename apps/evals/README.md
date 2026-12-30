@@ -112,10 +112,11 @@ WS1 adds no route that returns results. Any WS3 route that does must use the Voi
 `runs/load.py` holds the load ramp's rules (RN-9), with no caller, network or clock; the engine that places the calls is still to come.
 
 - `start_offsets(calls, mode, seed)`: `same_instant` starts every call at 0, `random` spreads them over 1 s and repeats for the same seed.
-- `summarise_level(level, outcomes, client_limited)`: one level over all its rounds: started, completed, failed (by error), blocked, and greeting delay and reply latency p50/p90. Percentiles are nearest rank (always a measured value) over every call that measured one, failed calls included. `client_limited` is set by the caller.
-- `judge_level` gives `pass`, `fail`, `blocked` (the target's own call limit refused a call), `client_limited` or `inconclusive` (nothing measured, or rounds missing). Only `pass` and `fail` are verdicts on the target.
-- `stop_reason`: why the ramp must stop, when the failed share of accepted calls passes `stop_failed_ratio`.
-- `highest_passing_level`: the largest passing level of one ramp (one start mode), or `None`.
+- `CallOutcome` is one call: `completed`, `failed`, `blocked` (the target's own call limit refused it) or `client_error` (it failed on the eval agent's own side, e.g. too many open files). Any other status raises.
+- `summarise_level(level, outcomes, client_limited)`: one level over all its rounds: started, completed, silent (completed with no reply latency), failed and its errors, blocked, client errors, and greeting delay and reply latency p50/p90. Percentiles are nearest rank (always a measured value) over every call that measured one, failed calls included. `client_limited` is set by the caller, and by any client error.
+- `judge_level` gives `pass`, `fail`, `blocked`, `client_limited` or `inconclusive` (nothing measured, a completed call without a reply latency, or rounds missing). Only `pass` and `fail` are verdicts on the target. A silent call does not hide a failure on other grounds.
+- `stop_reason`: why the ramp must stop, when the failed share passes `stop_failed_ratio`. Blocked calls and client errors are left out of the share. For a client-limited level the reason says the failures cannot be attributed to the target.
+- `highest_passing_level`: for one ramp (one start mode), the largest passing `level` (or `None`), and `no_verdict_above`, the higher levels that were neither pass nor fail, with why.
 
 Levels, rounds and limits come from `thresholds.yaml` (`load`, and `latency.reply_p90_max_s`).
 
