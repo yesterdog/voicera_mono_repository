@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from apps.evals.runs.load import start_offsets
 
 
@@ -18,3 +20,8 @@ def test_random_starts_fall_inside_one_second_and_repeat_with_the_seed() -> None
     assert offsets == sorted(offsets)  # call i starts at offsets[i]
     assert start_offsets(40, "random", seed=7) == offsets
     assert start_offsets(40, "random", seed=8) != offsets
+
+
+def test_an_unknown_start_mode_is_refused() -> None:
+    with pytest.raises(ValueError, match="same-instant"):
+        start_offsets(3, "same-instant", seed=1)  # typo: must not run as random
