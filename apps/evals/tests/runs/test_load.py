@@ -185,3 +185,12 @@ def test_ramp_stops_only_when_failures_pass_the_configured_share() -> None:
     # The share comes from config.
     lenient = with_thresholds(load={"stop_failed_ratio": 0.5})
     assert stop_reason(ran(*[ok()] * 3, *[bad()] * 2), lenient) is None
+
+
+def test_a_client_limited_stop_does_not_blame_the_target() -> None:
+    summary = ran(*[ok()] * 3, *[bad()] * 2, client_limited=True)
+
+    assert stop_reason(summary, THRESHOLDS) == (
+        "level 5: 6 of 15 calls failed, over stop_failed_ratio 0.2; "
+        "the eval agent was client-limited, so these are not the target's failures"
+    )

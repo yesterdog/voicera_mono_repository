@@ -119,7 +119,12 @@ def stop_reason(summary: LevelSummary, thresholds: Thresholds) -> str | None:
     limit = thresholds.load.stop_failed_ratio
     if not accepted or summary.failed / accepted <= limit:
         return None
-    return (
+    reason = (
         f"level {summary.level}: {summary.failed} of {accepted} calls failed, "
         f"over stop_failed_ratio {limit:g}"
     )
+    if summary.client_limited:
+        reason += (
+            "; the eval agent was client-limited, so these are not the target's failures"
+        )
+    return reason
