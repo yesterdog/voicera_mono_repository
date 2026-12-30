@@ -85,3 +85,8 @@ def test_percentiles_are_none_when_nothing_was_measured() -> None:
     assert summary.reply_p90_s is None
     assert summary.greeting_p50_s is None
     assert summary.greeting_p90_s is None
+
+
+@pytest.mark.parametrize("marker", [True, False])
+def test_summary_carries_the_client_limited_marker(marker: bool) -> None:
+    assert summarise_level(1, [ok()], client_limited=marker).client_limited is marker

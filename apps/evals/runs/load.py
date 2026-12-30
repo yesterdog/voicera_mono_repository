@@ -49,6 +49,8 @@ class LevelSummary:
     greeting_p90_s: float | None
     reply_p50_s: float | None
     reply_p90_s: float | None
+    client_limited: bool
+    """The eval agent's own CPU or event-loop delay passed its limit (S3-R8)."""
 
 
 def _percentile(values: list[float], percent: int) -> float | None:
@@ -79,4 +81,5 @@ def summarise_level(
         greeting_p90_s=_percentile(greetings, 90),
         reply_p50_s=_percentile(replies, 50),
         reply_p90_s=_percentile(replies, 90),
+        client_limited=client_limited,
     )
