@@ -45,3 +45,15 @@ def test_summary_counts_calls_started_completed_and_failed_with_errors() -> None
     assert summary.completed == 2
     assert summary.failed == 3
     assert summary.errors == {"timeout": 2, "ws closed 1011": 1}
+
+
+def test_a_call_refused_by_the_targets_call_limit_is_blocked_not_failed() -> None:
+    refused = CallOutcome("blocked", error="concurrent call limit reached")
+
+    summary = summarise_level(5, [ok(), bad("timeout"), refused], client_limited=False)
+
+    assert summary.started == 3
+    assert summary.blocked == 1
+    assert summary.completed == 1
+    assert summary.failed == 1
+    assert summary.errors == {"timeout": 1}

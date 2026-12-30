@@ -26,7 +26,8 @@ def start_offsets(calls: int, mode: StartMode, seed: int) -> list[float]:
 class CallOutcome:
     """What the load run keeps of one call. Times are seconds, None when not measured."""
 
-    status: Literal["completed", "failed"]
+    status: Literal["completed", "failed", "blocked"]
+    """``blocked``: the target refused the call because of its own call limit."""
     error: str | None = None
     greeting_delay_s: float | None = None
     reply_latencies_s: tuple[float, ...] = ()
@@ -40,6 +41,7 @@ class LevelSummary:
     started: int
     completed: int
     failed: int
+    blocked: int
     errors: dict[str, int]
     """Error to number of failed calls."""
 
@@ -54,5 +56,6 @@ def summarise_level(
         started=len(outcomes),
         completed=sum(o.status == "completed" for o in outcomes),
         failed=len(failed),
+        blocked=sum(o.status == "blocked" for o in outcomes),
         errors=dict(Counter(o.error or "no error recorded" for o in failed)),
     )
