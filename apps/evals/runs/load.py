@@ -30,8 +30,9 @@ def start_offsets(calls: int, mode: StartMode, seed: int) -> list[float]:
 class CallOutcome:
     """What the load run keeps of one call. Times are seconds, None when not measured."""
 
-    status: Literal["completed", "failed", "blocked"]
-    """``blocked``: the target refused the call because of its own call limit."""
+    status: Literal["completed", "failed", "blocked", "client_error"]
+    """``blocked``: the target refused the call because of its own call limit.
+    ``client_error``: the call failed on the eval agent's own side."""
     error: str | None = None
     greeting_delay_s: float | None = None
     reply_latencies_s: tuple[float, ...] = ()
@@ -50,12 +51,15 @@ class LevelSummary:
     blocked: int
     errors: dict[str, int]
     """Error to number of failed calls."""
+    client_errors: dict[str, int]
+    """Error to number of calls that failed on the eval agent's own side."""
     greeting_p50_s: float | None
     greeting_p90_s: float | None
     reply_p50_s: float | None
     reply_p90_s: float | None
     client_limited: bool
-    """The eval agent's own CPU or event-loop delay passed its limit (S3-R8)."""
+    """The eval agent's own CPU or event-loop delay passed its limit (S3-R8), or a
+    call failed on its own side."""
 
 
 def _percentile(values: list[float], percent: int) -> float | None:
@@ -66,11 +70,18 @@ def _percentile(values: list[float], percent: int) -> float | None:
     return sorted(values)[math.ceil(percent * len(values) / 100) - 1]
 
 
+def _by_error(outcomes: list[CallOutcome], status: str) -> dict[str, int]:
+    """Error to number of calls with ``status``."""
+    return dict(
+        Counter(o.error or "no error recorded" for o in outcomes if o.status == status)
+    )
+
+
 def summarise_level(
     level: int, outcomes: list[CallOutcome], client_limited: bool
 ) -> LevelSummary:
     """Summarise every call placed at ``level``."""
-    failed = [o for o in outcomes if o.status == "failed"]
+    client_errors = _by_error(outcomes, "client_error")
     greetings = [
         o.greeting_delay_s for o in outcomes if o.greeting_delay_s is not None
     ]
@@ -82,14 +93,15 @@ def summarise_level(
         silent=sum(
             o.status == "completed" and not o.reply_latencies_s for o in outcomes
         ),
-        failed=len(failed),
+        failed=sum(o.status == "failed" for o in outcomes),
         blocked=sum(o.status == "blocked" for o in outcomes),
-        errors=dict(Counter(o.error or "no error recorded" for o in failed)),
+        errors=_by_error(outcomes, "failed"),
+        client_errors=client_errors,
         greeting_p50_s=_percentile(greetings, 50),
         greeting_p90_s=_percentile(greetings, 90),
         reply_p50_s=_percentile(replies, 50),
         reply_p90_s=_percentile(replies, 90),
-        client_limited=client_limited,
+        client_limited=client_limited or bool(client_errors),
     )
 
 
@@ -123,9 +135,11 @@ def judge_level(summary: LevelSummary, thresholds: Thresholds) -> Verdict:
 def stop_reason(summary: LevelSummary, thresholds: Thresholds) -> str | None:
     """Why the ramp must stop after this level, or None to go on (S3-R6).
 
-    The share is of the calls the target accepted: a refused call is no failure.
+    The share is of the calls the target accepted: a refused call is no failure,
+    and a call that failed on the eval agent's own side is left out.
     """
-    accepted = summary.started - summary.blocked
+    ours = sum(summary.client_errors.values())
+    accepted = summary.started - summary.blocked - ours
     limit = thresholds.load.stop_failed_ratio
     if not accepted or summary.failed / accepted <= limit:
         return None

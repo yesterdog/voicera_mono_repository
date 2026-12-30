@@ -216,3 +216,22 @@ def test_a_completed_call_without_a_reply_keeps_the_level_from_passing() -> None
     # A level that fails on other grounds still fails.
     assert judge_level(silent_and_slow, THRESHOLDS) == "fail"
     assert judge_level(silent_and_failed, THRESHOLDS) == "fail"
+
+
+def test_a_failure_on_the_eval_agents_side_is_not_counted_against_the_target() -> None:
+    ours = CallOutcome("client_error", error="too many open files")
+
+    summary = ran(*[ok(1.0)] * 2, bad(), *[ours] * 2)
+
+    assert summary.started == 15
+    assert summary.failed == 3
+    assert summary.errors == {"timeout": 3}
+    assert summary.client_errors == {"too many open files": 6}
+    assert summary.client_limited
+    # Never the target's pass or fail, however the other calls went.
+    assert judge_level(summary, THRESHOLDS) == "client_limited"
+    assert judge_level(ran(*[ok(1.0)] * 4, ours), THRESHOLDS) == "client_limited"
+    # The stop share is over the calls that reached the target: 3 of 9.
+    assert stop_reason(summary, THRESHOLDS).startswith("level 5: 3 of 9 calls failed")
+    assert stop_reason(ran(*[ok()] * 4, ours), THRESHOLDS) is None
+    assert stop_reason(ran(*[ours] * 5), THRESHOLDS) is None
