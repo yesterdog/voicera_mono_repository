@@ -305,3 +305,9 @@ def test_percentile_rank_is_rounded_up_never_to_the_nearest() -> None:
 
     assert sixteen.reply_p90_s == 15
     assert five.reply_p50_s == 3.0
+
+
+def test_greeting_p90_is_not_the_slowest_greeting() -> None:
+    outcomes = [ok(1.0, greeting=float(s)) for s in range(1, 11)]
+
+    assert summarise_level(10, outcomes, client_limited=False).greeting_p90_s == 9.0
