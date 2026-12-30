@@ -138,3 +138,15 @@ def test_a_client_limited_level_is_never_the_targets_pass_or_fail() -> None:
 
     assert judge_level(clean, THRESHOLDS) == "client_limited"
     assert judge_level(broken, THRESHOLDS) == "client_limited"
+
+
+def test_a_level_with_refused_calls_is_blocked_not_a_target_pass_or_fail() -> None:
+    refused = CallOutcome("blocked", error="concurrent call limit reached")
+
+    within = ran(*[ok(1.0)] * 4, refused)
+    also_slow = ran(*[ok(99.0)] * 4, refused)
+    all_refused = ran(*[refused] * 5)
+
+    assert judge_level(within, THRESHOLDS) == "blocked"
+    assert judge_level(also_slow, THRESHOLDS) == "blocked"
+    assert judge_level(all_refused, THRESHOLDS) == "blocked"

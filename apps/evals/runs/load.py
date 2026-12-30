@@ -11,7 +11,7 @@ from typing import Literal
 from apps.evals.common.config import Thresholds
 
 StartMode = Literal["same_instant", "random"]
-Verdict = Literal["pass", "fail", "client_limited"]
+Verdict = Literal["pass", "fail", "blocked", "client_limited"]
 
 _RANDOM_WINDOW_S = 1.0  # S3-R2: the window is part of the start mode, not a threshold
 
@@ -94,6 +94,8 @@ def judge_level(summary: LevelSummary, thresholds: Thresholds) -> Verdict:
     A client-limited level measured the eval agent too, so it is neither the
     target's pass nor its failure.
     """
+    if summary.blocked:
+        return "blocked"  # the target's call limit kept the level from full size
     if summary.client_limited:
         return "client_limited"
     failed_ratio = summary.failed / summary.started
