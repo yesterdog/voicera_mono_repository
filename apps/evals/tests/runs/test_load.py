@@ -8,6 +8,7 @@ from apps.evals.common.config import Thresholds, load_config
 from apps.evals.runs.load import (
     CallOutcome,
     LevelSummary,
+    highest_passing_level,
     judge_level,
     start_offsets,
     stop_reason,
@@ -194,3 +195,13 @@ def test_a_client_limited_stop_does_not_blame_the_target() -> None:
         "level 5: 6 of 15 calls failed, over stop_failed_ratio 0.2; "
         "the eval agent was client-limited, so these are not the target's failures"
     )
+
+
+def test_highest_passing_level() -> None:
+    good = lambda n: ran(*[ok(1.0)] * n)  # noqa: E731
+    slow = ran(*[ok(99.0)] * 20)
+    unclean = ran(*[ok(1.0)] * 40, client_limited=True)
+
+    assert highest_passing_level([good(10), good(1), slow, unclean], THRESHOLDS) == 10
+    assert highest_passing_level([slow, unclean], THRESHOLDS) is None
+    assert highest_passing_level([], THRESHOLDS) is None

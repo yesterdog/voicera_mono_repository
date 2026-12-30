@@ -128,3 +128,16 @@ def stop_reason(summary: LevelSummary, thresholds: Thresholds) -> str | None:
             "; the eval agent was client-limited, so these are not the target's failures"
         )
     return reason
+
+
+def highest_passing_level(
+    summaries: list[LevelSummary], thresholds: Thresholds
+) -> int | None:
+    """The largest level that meets the pass rule (S3-R7), or None.
+
+    ``summaries`` are the levels of one ramp, so of one start mode.
+    """
+    return max(
+        (s.level for s in summaries if judge_level(s, thresholds) == "pass"),
+        default=None,
+    )
