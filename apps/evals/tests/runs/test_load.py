@@ -10,6 +10,7 @@ from apps.evals.runs.load import (
     LevelSummary,
     judge_level,
     start_offsets,
+    stop_reason,
     summarise_level,
 )
 
@@ -165,3 +166,22 @@ def test_a_level_without_enough_evidence_is_inconclusive_not_passed() -> None:
     assert judge_level(one_round_only, one) == "pass"
     # Failures already seen still count, however short the level was.
     assert judge_level(summarise_level(5, [bad()] * 5, False), THRESHOLDS) == "fail"
+
+
+def test_ramp_stops_only_when_failures_pass_the_configured_share() -> None:
+    refused = CallOutcome("blocked", error="concurrent call limit reached")
+
+    assert stop_reason(ran(*[ok()] * 4, bad()), THRESHOLDS) is None  # 20 %, not over
+    reason = stop_reason(ran(*[ok()] * 3, *[bad()] * 2), THRESHOLDS)
+    assert reason == "level 5: 6 of 15 calls failed, over stop_failed_ratio 0.2"
+
+    # A refused call is not a failure, and does not water down the failures.
+    assert stop_reason(ran(*[refused] * 5), THRESHOLDS) is None
+    mixed = ran(*[refused] * 3, ok(), bad())
+    assert stop_reason(mixed, THRESHOLDS) == (
+        "level 5: 3 of 6 calls failed, over stop_failed_ratio 0.2"
+    )
+
+    # The share comes from config.
+    lenient = with_thresholds(load={"stop_failed_ratio": 0.5})
+    assert stop_reason(ran(*[ok()] * 3, *[bad()] * 2), lenient) is None

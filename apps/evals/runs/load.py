@@ -108,3 +108,18 @@ def judge_level(summary: LevelSummary, thresholds: Thresholds) -> Verdict:
     if p90 is None or summary.started < summary.level * load.rounds_per_level:
         return "inconclusive"
     return "pass"
+
+
+def stop_reason(summary: LevelSummary, thresholds: Thresholds) -> str | None:
+    """Why the ramp must stop after this level, or None to go on (S3-R6).
+
+    The share is of the calls the target accepted: a refused call is no failure.
+    """
+    accepted = summary.started - summary.blocked
+    limit = thresholds.load.stop_failed_ratio
+    if not accepted or summary.failed / accepted <= limit:
+        return None
+    return (
+        f"level {summary.level}: {summary.failed} of {accepted} calls failed, "
+        f"over stop_failed_ratio {limit:g}"
+    )
