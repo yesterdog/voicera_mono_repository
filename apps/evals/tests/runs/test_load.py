@@ -193,7 +193,8 @@ def test_a_client_limited_stop_does_not_blame_the_target() -> None:
 
     assert stop_reason(summary, THRESHOLDS) == (
         "level 5: 6 of 15 calls failed, over stop_failed_ratio 0.2; "
-        "the eval agent was client-limited, so these are not the target's failures"
+        "the eval agent was client-limited, so these failures cannot be attributed "
+        "to the target"
     )
 
 

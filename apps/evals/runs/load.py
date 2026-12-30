@@ -154,7 +154,8 @@ def stop_reason(summary: LevelSummary, thresholds: Thresholds) -> str | None:
     )
     if summary.client_limited:
         reason += (
-            "; the eval agent was client-limited, so these are not the target's failures"
+            "; the eval agent was client-limited, "
+            "so these failures cannot be attributed to the target"
         )
     return reason
 
